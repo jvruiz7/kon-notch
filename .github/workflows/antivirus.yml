@@ -1,0 +1,40 @@
+name: Antivirus (diagnostico)
+on:
+  push:
+    branches: ["revisao-antivirus**"]
+    paths: [".github/workflows/antivirus.yml"]
+permissions:
+  contents: read
+jobs:
+  defender:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Passa o Microsoft Defender nos arquivos publicados
+        shell: pwsh
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          $ErrorActionPreference = 'Continue'
+          Set-Service WinDefend -StartupType Automatic -ErrorAction SilentlyContinue; Start-Service WinDefend -ErrorAction SilentlyContinue
+          Set-MpPreference -MAPSReporting Advanced -ErrorAction SilentlyContinue
+          Get-MpPreference | Select-Object ExclusionPath, MAPSReporting, DisableRealtimeMonitoring | Format-List
+          # as máquinas do GitHub excluem os discos C e D da verificação; sem isto o resultado seria sempre "limpo"
+          (Get-MpPreference).ExclusionPath | ForEach-Object { if ($_) { Remove-MpPreference -ExclusionPath $_ } }
+          $mp = (Get-ChildItem "$env:ProgramData\Microsoft\Windows Defender\Platform\*\MpCmdRun.exe" -ErrorAction SilentlyContinue | Sort-Object FullName | Select-Object -Last 1).FullName
+          if (-not $mp) { $mp = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" }
+          & $mp -SignatureUpdate -MMPC
+          Get-MpComputerStatus | Select-Object AMServiceEnabled, AntivirusEnabled, AntivirusSignatureVersion, AntivirusSignatureLastUpdated | Format-List
+          & $mp -ValidateMapsConnection
+          New-Item -ItemType Directory -Force C:\ver | Out-Null
+          # arquivo de teste padrão dos antivírus (EICAR): prova que a verificação está mesmo funcionando
+          $e = 'X5O!P%@AP[4\PZX54(P^)7CC)7}' + '$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*'
+          [IO.File]::WriteAllText('C:\ver\eicar.com', $e)
+          foreach ($v in '2.2.0','2.1.1') { New-Item -ItemType Directory -Force "C:\ver\$v" | Out-Null; gh release download "nativo-v$v" -R $env:GITHUB_REPOSITORY -p '*.exe' -D "C:\ver\$v" }
+          foreach ($f in 'eicar.com','2.2.0\KonSetup.exe','2.2.0\Kon.exe','2.1.1\KonSetup.exe','2.1.1\Kon.exe') {
+            if (-not (Test-Path "C:\ver\$f")) { Write-Host "RESULTADO $f sumiu (removido pelo antivirus?)"; continue }
+            $o = & $mp -Scan -ScanType 3 -File "C:\ver\$f" -DisableRemediation 2>&1 | Out-String
+            Write-Host "RESULTADO $f codigo=$LASTEXITCODE"; Write-Host $o
+          }
+          Get-MpThreatDetection | Select-Object ThreatID, Resources | Format-List
+          Get-MpThreat | Select-Object ThreatName, SeverityID | Format-List
+          exit 0
