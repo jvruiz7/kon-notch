@@ -5,36 +5,54 @@ on:
     paths: [".github/workflows/antivirus.yml"]
 permissions:
   contents: read
+  actions: read
 jobs:
   defender:
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
-      - name: Passa o Microsoft Defender nos arquivos publicados
+      - name: Baixa pelo Chrome com a protecao em tempo real ligada
         shell: pwsh
-        env: { GH_TOKEN: "${{ github.token }}" }
+        env: { GH_TOKEN: "${{ github.token }}", RUN: "" }
         run: |
           $ErrorActionPreference = 'Continue'
           Set-Service WinDefend -StartupType Automatic -ErrorAction SilentlyContinue; Start-Service WinDefend -ErrorAction SilentlyContinue
-          Set-MpPreference -MAPSReporting Advanced -ErrorAction SilentlyContinue
-          Get-MpPreference | Select-Object ExclusionPath, MAPSReporting, DisableRealtimeMonitoring | Format-List
-          # as máquinas do GitHub excluem os discos C e D da verificação; sem isto o resultado seria sempre "limpo"
           (Get-MpPreference).ExclusionPath | ForEach-Object { if ($_) { Remove-MpPreference -ExclusionPath $_ } }
-          $mp = (Get-ChildItem "$env:ProgramData\Microsoft\Windows Defender\Platform\*\MpCmdRun.exe" -ErrorAction SilentlyContinue | Sort-Object FullName | Select-Object -Last 1).FullName
-          if (-not $mp) { $mp = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" }
-          & $mp -SignatureUpdate -MMPC
-          Get-MpComputerStatus | Select-Object AMServiceEnabled, AntivirusEnabled, AntivirusSignatureVersion, AntivirusSignatureLastUpdated | Format-List
-          & $mp -ValidateMapsConnection
-          New-Item -ItemType Directory -Force C:\ver | Out-Null
-          # arquivo de teste padrão dos antivírus (EICAR): prova que a verificação está mesmo funcionando
+          Remove-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender' DisableAntiSpyware -ErrorAction SilentlyContinue
+          Set-MpPreference -MAPSReporting Advanced -SubmitSamplesConsent SendSafeSamples -DisableBlockAtFirstSeen $false -DisableRealtimeMonitoring $false -DisableIOAVProtection $false -DisableBehaviorMonitoring $false
+          & "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -SignatureUpdate -MMPC | Select-Object -Last 2
+          Start-Sleep 8
+          Get-MpComputerStatus | Select-Object RealTimeProtectionEnabled, IoavProtectionEnabled, OnAccessProtectionEnabled, BehaviorMonitorEnabled, AntivirusSignatureVersion | Format-List
+          # os arquivos vêm de um endereço com cara de internet, para o Windows tratar como baixado
+          Add-Content "$env:windir\System32\drivers\etc\hosts" "`n127.0.0.1 baixar.kon-teste.example"
+          Add-MpPreference -ExclusionPath C:\site
+          New-Item -ItemType Directory -Force C:\site, C:\baixados | Out-Null
           $e = 'X5O!P%@AP[4\PZX54(P^)7CC)7}' + '$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*'
-          [IO.File]::WriteAllText('C:\ver\eicar.com', $e)
-          foreach ($v in '2.2.0','2.1.1') { New-Item -ItemType Directory -Force "C:\ver\$v" | Out-Null; gh release download "nativo-v$v" -R $env:GITHUB_REPOSITORY -p '*.exe' -D "C:\ver\$v" }
-          foreach ($f in 'eicar.com','2.2.0\KonSetup.exe','2.2.0\Kon.exe','2.1.1\KonSetup.exe','2.1.1\Kon.exe') {
-            if (-not (Test-Path "C:\ver\$f")) { Write-Host "RESULTADO $f sumiu (removido pelo antivirus?)"; continue }
-            $o = & $mp -Scan -ScanType 3 -File "C:\ver\$f" -DisableRemediation 2>&1 | Out-String
-            Write-Host "RESULTADO $f codigo=$LASTEXITCODE"; Write-Host $o
+          [IO.File]::WriteAllText('C:\site\eicar.exe', $e)
+          foreach ($v in '2.2.0','2.1.1') { gh release download "nativo-v$v" -R $env:GITHUB_REPOSITORY -p '*.exe' -D "C:\site\t"; Move-Item C:\site\t\KonSetup.exe "C:\site\KonSetup-$v.exe"; Move-Item C:\site\t\Kon.exe "C:\site\Kon-$v.exe" }
+          $l = @('eicar','KonSetup-2.2.0','Kon-2.2.0','KonSetup-2.1.1')
+          if ($env:RUN) { gh run download $env:RUN -R $env:GITHUB_REPOSITORY -n kon-revisao -D C:\site\r; Copy-Item (Get-ChildItem C:\site\r -Recurse KonSetup.exe).FullName C:\site\KonSetup-novo.exe; Copy-Item (Get-ChildItem C:\site\r -Recurse kon.exe).FullName C:\site\Kon-novo.exe; $l += 'KonSetup-novo','Kon-novo' }
+          Get-FileHash C:\site\*.exe | Format-Table Hash, Path -AutoSize | Out-String -Width 200
+          Start-Process python -ArgumentList '-m','http.server','80','--directory','C:\site' -WindowStyle Hidden; Start-Sleep 3
+          $pf = 'C:\perfil\Default'; New-Item -ItemType Directory -Force $pf | Out-Null
+          '{"download":{"default_directory":"C:\\baixados","prompt_for_download":false},"safebrowsing":{"enabled":true}}' | Set-Content "$pf\Preferences"
+          $chrome = "$env:ProgramFiles\Google\Chrome\Application\chrome.exe"
+          foreach ($f in $l) {
+            $t0 = Get-Date
+            Start-Process $chrome -ArgumentList '--user-data-dir=C:\perfil','--no-first-run','--no-default-browser-check',"http://baixar.kon-teste.example/$f.exe"
+            Start-Sleep 25
+            $a = Get-ChildItem C:\baixados | ForEach-Object { "$($_.Name) ($($_.Length))" }
+            $zona = Get-Content "C:\baixados\$f.exe" -Stream Zone.Identifier -ErrorAction SilentlyContinue | Out-String
+            Write-Host "RESULTADO $f -> $(if (Test-Path "C:\baixados\$f.exe") {'BAIXOU'} else {'NAO FICOU'}) | pasta: $($a -join ', ') | marca de internet: $($zona -match 'ZoneId=3')"
+            Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Windows Defender/Operational'; StartTime=$t0; Id=1006,1015,1116,1117} -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  DEFENDER $($_.Id): $(($_.Message -split "`n" | Select-String 'Name:|Path:|Detection Source|Detection Type|Action:') -join ' | ')" }
+            Get-Process chrome -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
           }
-          Get-MpThreatDetection | Select-Object ThreatID, Resources | Format-List
-          Get-MpThreat | Select-Object ThreatName, SeverityID | Format-List
+          # instala de verdade o que baixou, com a protecao ligada
+          foreach ($f in $l | Where-Object { $_ -like 'KonSetup*' }) {
+            if (-not (Test-Path "C:\baixados\$f.exe")) { continue }
+            $t0 = Get-Date; try { $p = Start-Process "C:\baixados\$f.exe" -ArgumentList '/S' -PassThru -ErrorAction Stop; $p.WaitForExit(60000) | Out-Null; $s = "codigo $($p.ExitCode)" } catch { $s = "$_" }
+            Start-Sleep 15
+            Write-Host "INSTALAR $f -> $s | Kon.exe presente: $(Test-Path "$env:LOCALAPPDATA\Programs\KonNativo\Kon.exe")"
+            Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Windows Defender/Operational'; StartTime=$t0; Id=1006,1015,1116,1117} -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  DEFENDER $($_.Id): $(($_.Message -split "`n" | Select-String 'Name:|Path:|Detection Source|Detection Type|Action:') -join ' | ')" }
+          }
           exit 0
