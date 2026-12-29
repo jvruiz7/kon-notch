@@ -28,7 +28,7 @@ use crate::usage;
 use crate::quick::{self, Quick};
 use crate::claude::{self, Status as CStatus};
 use crate::stash::{self, Stash};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use eframe::egui::{self, Shape, pos2, vec2, emath, Align, Align2, Color32, CornerRadius, FontFamily, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -334,6 +334,7 @@ impl eframe::App for KonApp {
     fn clear_color(&self, _v: &egui::Visuals) -> [f32; 4] { [0.0, 0.0, 0.0, 0.0] }
 
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        FRAMES.fetch_add(1, Ordering::Relaxed);
         let now = Instant::now();
         let dt = (now - self.last_frame).as_secs_f32().min(0.05);
         self.last_frame = now;
@@ -366,7 +367,7 @@ impl eframe::App for KonApp {
         self.ocr_overlay(ctx);
         if self.quit { self.focus_dnd(false);
             // rede de segurança: se a janela não fechar sozinha, o Kon sai do mesmo jeito (tudo já está salvo)
-            std::thread::spawn(|| { std::thread::sleep(Duration::from_millis(1500)); crate::platform::log("saída forçada: a janela não fechou sozinha"); std::process::exit(0) });
+            std::thread::spawn(|| { std::thread::sleep(Duration::from_millis(1500)); crate::platform::log("saída forçada: a janela não fechou sozinha"); crate::platform::exit_now() });
             ctx.send_viewport_cmd(egui::ViewportCommand::Close); return; }
         if let Some(path) = self.drag_req.take() {
             self.dragging_out = Some(Instant::now());
@@ -4151,6 +4152,8 @@ fn soft_glow(p: &egui::Painter, c: Pos2, rx: f32, ry: f32, col: Color32) {
 static HIDE_FULL: AtomicBool = AtomicBool::new(true);
 /// Há algo aberto (painel, Perguntar, Ajustes...): a janela não pode ficar escondida.
 static IN_USE: AtomicBool = AtomicBool::new(false);
+/// Quadros desenhados: o vigia usa para saber se a interface parou.
+static FRAMES: AtomicU32 = AtomicU32::new(0);
 static NEXT_REM: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(i64::MAX);
 
 /// Vigia (numa thread) tela cheia, janela maximizada e o volume do Windows. É também quem traz a ilha de volta:
@@ -4385,10 +4388,15 @@ fn install_fonts(ctx: &egui::Context) {
 /// olhar do mascote muda de verdade (em passos, no máximo ~12 por segundo), para não gastar CPU à toa.
 fn spawn_cursor_watch(ctx: egui::Context, hit: Arc<Mutex<Hit>>) {
     let mut tick: u32 = 0;
+    let (mut beat, mut asked) = ((0u32, Instant::now()), false);
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_millis(30));
         let Some((x, y)) = crate::platform::cursor_in_window() else { continue };
         let vis = crate::platform::is_visible();
+        // vigia: há redesenho pedido e nenhum quadro saiu (o Windows descartou o pedido durante um menu)? Pede de novo
+        let f = FRAMES.load(Ordering::Relaxed);
+        if f != beat.0 { beat = (f, Instant::now()); asked = false; }
+        else if vis && beat.1.elapsed() > Duration::from_millis(if asked { 250 } else { 3000 }) && ctx.has_requested_repaint() { crate::platform::poke(); beat.1 = Instant::now(); }
         let mut h = hit.lock().unwrap();
         let ppp = if h.ppp > 0.0 { h.ppp } else { 1.0 };
         let at = pos2(x as f32 / ppp, y as f32 / ppp);
@@ -4397,16 +4405,16 @@ fn spawn_cursor_watch(ctx: egui::Context, hit: Arc<Mutex<Hit>>) {
         tick += 1;
         if tick % 16 == 0 && h.compact && !inside && h.rect.is_some() {
             let follow = h.follow; drop(h);
-            if crate::platform::place(follow) { ctx.request_repaint(); }
+            if crate::platform::place(follow) { asked = true; ctx.request_repaint(); }
             continue;
         }
         if tick % 3 == 0 && h.eyes && vis {
             if let Some(r) = h.rect {
                 let l = look_from(at - r.center());
-                if (l - h.look).length() > 0.12 { h.look = l; drop(h); ctx.request_repaint(); continue; }
+                if (l - h.look).length() > 0.12 { h.look = l; drop(h); asked = true; ctx.request_repaint(); continue; }
             }
         }
-        if inside != h.inside { h.inside = inside; drop(h); ctx.request_repaint(); }
+        if inside != h.inside { h.inside = inside; drop(h); asked = true; ctx.request_repaint(); }
     });
 }
 /// Direção do olhar (−1..1) a partir da distância até o mouse.

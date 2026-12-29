@@ -109,6 +109,9 @@ def cb(h, _):
 u.EnumWindows(EP(cb), 0); move(SW // 2, SH - 200); time.sleep(1)
 if ok(bool(tray), "o ícone perto do relógio existe"):
     u.PostMessageW(tray[0], 6002, 0, 0x0202); ok(wait(lambda: last().startswith("view=Panel"), 4), "clique no ícone abre o painel"); time.sleep(5)
+    # abrir o menu e desistir não pode congelar a ilha
+    u.PostMessageW(tray[0], 6002, 0, 0x0204); time.sleep(1.5); move(SW // 2 - 200, SH - 150); move(SW // 2 - 260, SH - 130); time.sleep(.6); key(ESC); time.sleep(.5); move(SW // 2, 10)
+    ok(wait(lambda: last().startswith("view=Panel"), 4), "depois de abrir o menu e desistir, a ilha continua viva"); move(SW // 2, SH - 200); time.sleep(1.5)
     u.PostMessageW(tray[0], 6002, 0, 0x0204); time.sleep(1); shot("11_menu"); menus = []
     def cm(h, _):
         b_ = ctypes.create_unicode_buffer(80); u.GetClassNameW(h, b_, 80); q = W.DWORD(); u.GetWindowThreadProcessId(h, ctypes.byref(q))

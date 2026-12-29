@@ -237,7 +237,15 @@ mod imp {
     pub fn set_visible(on: bool) { if let Some(h) = hwnd() { unsafe { let _ = ShowWindow(h, if on { SW_SHOWNOACTIVATE } else { SW_HIDE }); } } }
     /// Mostra a janela a partir de outra thread. Janela escondida não recebe pedido de desenho no Windows: quem
     /// a traz de volta precisa estar fora do laço da interface, senão ela nunca mais aparece.
-    pub fn show_async() { if let Some(h) = hwnd() { unsafe { let _ = ShowWindowAsync(h, SW_SHOWNOACTIVATE); } } }
+    pub fn show_async() { if let Some(h) = hwnd() { unsafe { let _ = ShowWindowAsync(h, SW_SHOWNOACTIVATE); } } poke(); }
+    /// Garante um redesenho. Enquanto um menu está aberto, o Windows pode descartar o pedido de desenho que a interface
+    /// usa (pintura "interna", sem área marcada), e ela ficava esperando para sempre. Com a área marcada ele não se perde.
+    pub fn poke() { if let Some(h) = hwnd() { unsafe { let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(h), None, false); } } }
+    /// Encerra já, com tudo salvo: a saída normal espera cada DLL (inclusive a do driver de vídeo) e pode travar.
+    pub fn exit_now() -> ! {
+        unsafe { let _ = windows::Win32::System::Threading::TerminateProcess(windows::Win32::System::Threading::GetCurrentProcess(), 0); }
+        std::process::exit(0)
+    }
 
     /// Iniciar com o Windows (HKCU\...\Run).
     pub fn set_autostart(on: bool) -> bool {
@@ -454,6 +462,8 @@ mod imp {
     pub fn foreground_state() -> (bool, bool) { (false, std::env::var("KON_MAX").is_ok()) }
     pub fn set_visible(_on: bool) {}
     pub fn show_async() {}
+    pub fn poke() {}
+    pub fn exit_now() -> ! { std::process::exit(0) }
     pub fn raise_window(_title: &str) -> bool { true }
     pub fn is_visible() -> bool { true }
     pub fn window_origin() -> Option<(i32, i32)> { Some((190, 0)) }

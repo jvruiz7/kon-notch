@@ -81,6 +81,7 @@ fn main() -> eframe::Result<()> {
         let _ = std::fs::write(d.join("erro.log"), format!("{e:?}\n"));
         installer::message(&format!("O Kon não conseguiu abrir a janela:\n\n{e}\n\nAtualize o driver de vídeo e tente de novo. O detalhe ficou salvo em %APPDATA%\\KonNativo\\erro.log"), false);
     }
+    if r.is_ok() { platform::exit_now(); }
     r
 }
 
