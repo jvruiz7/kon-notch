@@ -99,7 +99,7 @@ move(SW // 2, SH - 200); time.sleep(1.2); key(CTRL, ALT, 0x20); wait(lambda: las
 f = app("cheia"); wait(lambda: rect(win("Teste"))[2] >= SW, 8); click(SW // 2, SH // 2); ok(wait(lambda: not vis(win(K)), 6), "escondida antes do lembrete")
 ok(wait(lambda: vis(win(K)) and last().startswith("view=Remind"), 16), "o lembrete aparece por cima da tela cheia"); time.sleep(.8); shot("07b_lembrete"); f.kill(); time.sleep(1); click(SW // 2 + 200, 42); ok(wait(lambda: not last().startswith("view=Remind"), 4), "Ok fecha o lembrete"); move(SW // 2, SH - 200); time.sleep(1.2)
 # páginas e Ajustes
-L = SW // 2 - 330
+L = SW // 2 - 330; move(SW // 2, 10); wait(lambda: last().startswith("view=Panel")); time.sleep(.6)
 click(L + 553, 259); S = "Ajustes do Kon"; ok(wait(lambda: vis(win(S)), 6), "a engrenagem abre a janela de Ajustes"); time.sleep(1.2); shot("08_ajustes"); ok(last().startswith("view=Compact"), "a ilha não cobre os Ajustes"); ok(u.GetForegroundWindow() == win(S), "os Ajustes abrem na frente, com o teclado")
 if vis(win(S)):
     x0, y0, x1, y1 = rect(win(S)); cy = y0 + (y1 - y0 - 560)

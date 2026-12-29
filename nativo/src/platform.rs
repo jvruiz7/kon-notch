@@ -243,6 +243,12 @@ mod imp {
     /// Garante um redesenho. Enquanto um menu está aberto, o Windows pode descartar o pedido de desenho que a interface
     /// usa (pintura "interna", sem área marcada), e ela ficava esperando para sempre. Com a área marcada ele não se perde.
     pub fn poke() { if let Some(h) = hwnd() { unsafe { let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(h), None, false); } } }
+    /// Há um menu do Kon aberto (o da bandeja): enquanto ele está na tela, os pedidos de desenho comuns se perdem.
+    pub fn in_menu() -> bool {
+        let Some(h) = hwnd() else { return false };
+        let mut g = GUITHREADINFO { cbSize: std::mem::size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+        unsafe { GetGUIThreadInfo(GetWindowThreadProcessId(h, None), &mut g).is_ok() && (g.flags & (GUI_INMENUMODE | GUI_POPUPMENUMODE)).0 != 0 }
+    }
     /// Encerra já, com tudo salvo: a saída normal espera cada DLL (inclusive a do driver de vídeo) e pode travar.
     pub fn exit_now() -> ! {
         unsafe { let _ = windows::Win32::System::Threading::TerminateProcess(windows::Win32::System::Threading::GetCurrentProcess(), 0); }
@@ -465,6 +471,7 @@ mod imp {
     pub fn set_visible(_on: bool) {}
     pub fn show_async() {}
     pub fn poke() {}
+    pub fn in_menu() -> bool { false }
     pub fn exit_now() -> ! { std::process::exit(0) }
     pub fn raise_window(_title: &str) -> bool { true }
     pub fn is_visible() -> bool { true }

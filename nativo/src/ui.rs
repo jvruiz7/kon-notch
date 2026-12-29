@@ -4408,6 +4408,7 @@ fn spawn_cursor_watch(ctx: egui::Context, hit: Arc<Mutex<Hit>>) {
         let vis = crate::platform::is_visible();
         // vigia: há redesenho pedido e nenhum quadro saiu (o Windows descartou o pedido durante um menu)? Pede de novo
         let f = FRAMES.load(Ordering::Relaxed);
+        if vis && crate::platform::in_menu() { crate::platform::poke(); }
         if f != beat.0 { beat = (f, Instant::now()); asked = false; }
         else if vis && beat.1.elapsed() > Duration::from_millis(if asked { 250 } else { 3000 }) && ctx.has_requested_repaint() { crate::platform::poke(); beat.1 = Instant::now(); }
         let mut h = hit.lock().unwrap();
