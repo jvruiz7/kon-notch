@@ -94,7 +94,7 @@ ok(wait(lambda: not vis(win(K)), 6), "volta a se esconder"); f.kill(); ok(wait(l
 time.sleep(.6); n = len(open(log, errors="replace").read()); move(SW // 2, 10); ok(wait(lambda: last().startswith("view=Panel")), "e continua respondendo ao mouse")
 # páginas e Ajustes
 L = SW // 2 - 330
-click(L + 553, 259); S = "Ajustes do Kon"; ok(wait(lambda: vis(win(S)), 6), "a engrenagem abre a janela de Ajustes"); time.sleep(1.2); shot("08_ajustes"); ok(last().startswith("view=Compact"), "a ilha não cobre os Ajustes")
+click(L + 553, 259); S = "Ajustes do Kon"; ok(wait(lambda: vis(win(S)), 6), "a engrenagem abre a janela de Ajustes"); time.sleep(1.2); shot("08_ajustes"); ok(last().startswith("view=Compact"), "a ilha não cobre os Ajustes"); ok(u.GetForegroundWindow() == win(S), "os Ajustes abrem na frente, com o teclado")
 if vis(win(S)):
     x0, y0, x1, y1 = rect(win(S)); cy = y0 + (y1 - y0 - 560)
     for k in range(10): click(x0 + 110, cy + 74 + 17 + 38 * k); (shot(f"09_ajustes_{k}") if k in (1, 2) else None)
@@ -109,7 +109,13 @@ def cb(h, _):
 u.EnumWindows(EP(cb), 0); move(SW // 2, SH - 200); time.sleep(1)
 if ok(bool(tray), "o ícone perto do relógio existe"):
     u.PostMessageW(tray[0], 6002, 0, 0x0202); ok(wait(lambda: last().startswith("view=Panel"), 4), "clique no ícone abre o painel"); time.sleep(5)
-    u.PostMessageW(tray[0], 6002, 0, 0x0204); time.sleep(1); shot("11_menu"); mh = u.FindWindowW("#32768", None); mr = rect(mh) if mh else (0, 0, 0, 0); ok(bool(mh), "clique direito abre o menu"); click((mr[0] + mr[2]) // 2, mr[3] - 14); ok(wait(lambda: p.poll() is not None, 6), "\"Sair do Kon\" sai de verdade")
+    u.PostMessageW(tray[0], 6002, 0, 0x0204); time.sleep(1); shot("11_menu"); menus = []
+    def cm(h, _):
+        b_ = ctypes.create_unicode_buffer(80); u.GetClassNameW(h, b_, 80); q = W.DWORD(); u.GetWindowThreadProcessId(h, ctypes.byref(q))
+        if b_.value == "#32768" and q.value == p.pid and u.IsWindowVisible(h): menus.append(h)
+        return True
+    u.EnumWindows(EP(cm), 0); mr = rect(menus[0]) if menus else (0, 0, 0, 0); print("menu:", mr, len(menus))
+    ok(bool(menus), "clique direito abre o menu"); click((mr[0] + mr[2]) // 2, mr[3] - 14); time.sleep(.5); print("bandeja:", [l for l in open(log, errors="replace").read().splitlines() if l.startswith("tray=")]); ok(wait(lambda: p.poll() is not None, 6), "\"Sair do Kon\" sai de verdade")
 if p.poll() is None: p.kill()
 # acabamento Preto
 s = json.load(open(os.path.join(kd, "settings.json"), encoding="utf8")); s["finish"] = "preto"; json.dump(s, open(os.path.join(kd, "settings.json"), "w")); p = start(); wait(lambda: vis(win(K)), 15); time.sleep(2); move(SW // 2, 10); time.sleep(1.8); shot("12_preto"); p.kill(); a.kill()

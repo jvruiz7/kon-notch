@@ -361,6 +361,29 @@ mod imp {
         Ok(out.join("\n"))
     }
 
+    /// Traz uma janela do Kon para a frente, com o teclado. Devolve true quando ela já está na frente.
+    pub fn raise_window(title: &str) -> bool {
+        use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+        let t: Vec<u16> = title.encode_utf16().chain([0]).collect();
+        unsafe {
+            let Ok(h) = FindWindowW(None, windows::core::PCWSTR(t.as_ptr())) else { return false };
+            let mut pid = 0u32; GetWindowThreadProcessId(h, Some(&mut pid));
+            if pid != std::process::id() { return false; }
+            if IsIconic(h).as_bool() { let _ = ShowWindow(h, SW_RESTORE); }
+            let fg = GetForegroundWindow();
+            if fg == h { return true; }
+            if !SetForegroundWindow(h).as_bool() && !fg.0.is_null() {
+                // o Windows só deixa trocar a janela da frente quem recebeu a última tecla ou clique
+                let (me, other) = (GetCurrentThreadId(), GetWindowThreadProcessId(fg, None));
+                if other != 0 && other != me && AttachThreadInput(me, other, true).as_bool() {
+                    let _ = BringWindowToTop(h); let _ = SetForegroundWindow(h);
+                    let _ = AttachThreadInput(me, other, false);
+                }
+            }
+            GetForegroundWindow() == h
+        }
+    }
+
     /// Com o teclado na ilha (Perguntar, Traduzir...). Fora disso ela nunca pega o foco.
     static FOCUSABLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     fn wanted_ex(ex: u32) -> u32 {
@@ -431,6 +454,7 @@ mod imp {
     pub fn foreground_state() -> (bool, bool) { (false, std::env::var("KON_MAX").is_ok()) }
     pub fn set_visible(_on: bool) {}
     pub fn show_async() {}
+    pub fn raise_window(_title: &str) -> bool { true }
     pub fn is_visible() -> bool { true }
     pub fn window_origin() -> Option<(i32, i32)> { Some((190, 0)) }
     pub fn reduced_motion() -> bool { std::env::var("KON_CALM").is_ok() }

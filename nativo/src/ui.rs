@@ -194,7 +194,7 @@ pub struct KonApp {
     _tray: Option<tray::Tray>,
     quit: bool,
     // 2.1
-    win_open: bool, win_sec: u8, win_scroll: f32, win_msg: Option<(String, Instant, bool)>, win_pos: Option<Pos2>, win_focus: bool,
+    win_open: bool, win_sec: u8, win_scroll: f32, win_msg: Option<(String, Instant, bool)>, win_pos: Option<Pos2>, win_focus: bool, win_raise: u8,
     toast_err_in: bool,
     page_seen: Page, page_at: Instant,
     ask_scroll: f32, ask_follow: bool, tr_scroll: f32, ta_scroll: f32, todo_scroll: f32, quick_scroll: f32,
@@ -248,7 +248,7 @@ impl KonApp {
             weather, loc, cal_month: false, tasks: Tasks::load(), sys, sys_on, art: None, art_color: None, lyr: lyrics::new(), lyr_y: 0.0, success_at: None, clips, clip_scroll: 0.0, toast_msg: None, ctoast: None, quick: quick::load(), qform: None, qedit: false, sys_alerts, usage: usage::new(), claude_usage_tab: std::env::var("KON_USAGE").is_ok(), usage_at: None, sheet_scroll: 0.0, sleep_until: None, inuse: { let c = cc.egui_ctx.clone(); inuse::start(move || c.request_repaint()) }, sheet_tab: if std::env::var("KON_SHEET").as_deref() == Ok("pages") { 1 } else { 0 }, show_key: false, loc_menu: false, ics_in: None, vol_dragging: false, report_state: 0, report_note: String::new(), report_shot: false, report_result: None, ob_step: 0, cal: Arc::new(Mutex::new(calendar::State::default())), cal_ctx: cc.egui_ctx.clone(), upd: updater::new(), drag_page: None, ask: Arc::new(Mutex::new(ai::Ask::default())), ask_q: std::env::var("KON_Q").unwrap_or_default(), ask_rows: 0.0, hot: { let c = cc.egui_ctx.clone(); hotkeys::start(move || c.request_repaint()) }, key_in: [String::new(), String::new()], model_in: [String::new(), String::new()], copied_at: None, dbg_last: String::new(), dismissed: vec![], meeting_sounded: None, key_sounded: false, fg: Arc::new(Mutex::new((false, false, None))), hud_at: None, vol_seen: None, perm_count: 0, dnd_prev: None, hidden: false, capture_applied: None, rems: reminders::load(), due: vec![], tr: Arc::new(Mutex::new(Tr { src: "Detect".into(), tgt: "English".into(), ..Default::default() })), ta: Arc::new(Mutex::new(if std::env::var("KON_DEMO").as_deref() == Ok("texto") { TextAct { text: "oi pessoal, segue o orçamento atualizado da obra, qualquer coisa me avisa".into(), ..Default::default() } } else { TextAct::default() })), stash: Stash::load(), claude: { let c = cc.egui_ctx.clone(); claude::start(approvals0, move || c.request_repaint()) }, hooks_on: claude::hooks_state().0, hooks_err: None, files_scroll: 0.0, drop_back: None, adding: None, editing: false, focusable: false, ocr_shot: None, ocr: Arc::new(Mutex::new(OcrRes::default())), ocr_q: String::new(), ask_file: None, dict: Arc::new(Mutex::new((false, None, 0))), rates: calc::rates_new(), drop_zone: 0, diag_at: None, diag_n: 0, drag_req: None, dragging_out: None, drop_prev: None, drop_rects: [Rect::NOTHING; 3], zip_res: Arc::new(Mutex::new(None)),
             _tray: tray::Tray::new(cc.egui_ctx.clone()),
             quit: false,
-            win_open: std::env::var("KON_DEMO").as_deref() == Ok("ajustes"), win_sec: std::env::var("KON_SEC").ok().and_then(|s| s.parse().ok()).unwrap_or(0), win_scroll: 0.0, win_msg: None, win_pos: None, win_focus: true,
+            win_open: std::env::var("KON_DEMO").as_deref() == Ok("ajustes"), win_sec: std::env::var("KON_SEC").ok().and_then(|s| s.parse().ok()).unwrap_or(0), win_scroll: 0.0, win_msg: None, win_pos: None, win_focus: true, win_raise: 0,
             toast_err_in: false, page_seen: Page::Home, page_at: Instant::now() - Duration::from_secs(1),
             ask_scroll: 0.0, ask_follow: true, tr_scroll: 0.0, ta_scroll: 0.0, todo_scroll: 0.0, quick_scroll: 0.0, perm_prev: None, ask_focused: false, ask_blur: None,
             grabbed: Arc::new(Mutex::new(None)), report_job: Arc::new(Mutex::new(None)), clip_q: None,
@@ -364,7 +364,10 @@ impl eframe::App for KonApp {
             }
         }
         self.ocr_overlay(ctx);
-        if self.quit { self.focus_dnd(false); ctx.send_viewport_cmd(egui::ViewportCommand::Close); return; }
+        if self.quit { self.focus_dnd(false);
+            // rede de segurança: se a janela não fechar sozinha, o Kon sai do mesmo jeito (tudo já está salvo)
+            std::thread::spawn(|| { std::thread::sleep(Duration::from_millis(1500)); crate::platform::log("saída forçada: a janela não fechou sozinha"); std::process::exit(0) });
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close); return; }
         if let Some(path) = self.drag_req.take() {
             self.dragging_out = Some(Instant::now());
             drag_out(frame, &path);
@@ -2282,7 +2285,7 @@ impl KonApp {
 
     /* ───────── janela de Ajustes ───────── */
     fn open_settings(&mut self, sec: u8) {
-        self.win_open = true; self.win_sec = sec; self.win_scroll = 0.0; self.loc_menu = false; self.win_focus = true;
+        self.win_open = true; self.win_sec = sec; self.win_scroll = 0.0; self.loc_menu = false; self.win_focus = true; self.win_raise = 12;
         self.hooks_on = claude::hooks_state().0;
         if self.view == View::Panel { self.view = View::Compact; }
         if std::env::var("KON_DEBUG").is_ok() { eprintln!("settings=open"); }
@@ -2299,6 +2302,11 @@ impl KonApp {
         let mut close = false;
         ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("kon-ajustes"), vb, |c, _| {
             self.win_focus = c.input(|i| i.focused);
+            // a ilha nunca pega o foco, então o Windows abriria esta janela atrás do programa em uso (ou a deixaria minimizada)
+            if self.win_raise > 0 {
+                self.win_raise = if crate::platform::raise_window("Ajustes do Kon") { 0 } else { self.win_raise - 1 };
+                c.request_repaint_after(Duration::from_millis(40));
+            }
             if c.input(|i| i.viewport().close_requested() || i.key_pressed(egui::Key::Escape)) { close = true; return; }
             egui::CentralPanel::default().frame(egui::Frame::NONE.fill(theme::SURFACE)).show(c, |ui| self.draw_settings(ui));
             hand_cursor(c);
@@ -4405,6 +4413,7 @@ fn spawn_cursor_watch(ctx: egui::Context, hit: Arc<Mutex<Hit>>) {
 fn look_from(d: Vec2) -> Vec2 { let l = d.length().max(1.0); d / l * (l / 260.0).min(1.0) }
 /* ───────── ícone perto do relógio ───────── */
 mod tray {
+    #[derive(Clone, Copy)]
     pub enum Action { Open, Settings, Ocr, Update, Quit }
 
     #[cfg(windows)]
@@ -4431,6 +4440,7 @@ mod tray {
             let (tx2, c2) = (std::sync::Mutex::new(tx.clone()), ctx.clone());
             MenuEvent::set_event_handler(Some(move |e: MenuEvent| {
                 let a = match ids.iter().position(|i| *i == e.id) { Some(0) => Action::Open, Some(1) => Action::Settings, Some(2) => Action::Ocr, Some(3) => Action::Update, Some(4) => Action::Quit, _ => return };
+                if std::env::var("KON_DEBUG").is_ok() { eprintln!("tray={}", a as u8); }
                 let _ = tx2.lock().unwrap().send(a);
                 crate::platform::show_async(); c2.request_repaint();
             }));
