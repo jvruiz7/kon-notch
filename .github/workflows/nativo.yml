@@ -90,9 +90,9 @@ jobs:
           Start-Process installer\KonSetup.exe -ArgumentList '/S' -Wait
           if (-not (Test-Path "$dir\Kon.exe")) { Write-Host '::error::o instalador não instalou'; exit 1 }
           # o Kon aberto de verdade: o instalador precisa fechar e trocar
-          Copy-Item mesa\x\x64\*.dll $dir; $env:KON_CI = '1'
+          Copy-Item mesa\x\x64\*.dll $dir; $env:KON_CI = '1'; $env:GALLIUM_DRIVER = 'llvmpipe'
           $p = Start-Process "$dir\Kon.exe" -PassThru; Start-Sleep 8
-          if ($p.HasExited) { Write-Host '::error::o Kon instalado não ficou aberto'; exit 1 }
+          if ($p.HasExited) { Get-Content "$dados\*.log" -ErrorAction SilentlyContinue; Write-Host "::error::o Kon instalado não ficou aberto (código $($p.ExitCode))"; exit 1 }
           Start-Process installer\KonSetup.exe -ArgumentList '/S' -Wait
           if (-not $p.HasExited) { Write-Host '::error::o instalador não fechou o Kon aberto'; exit 1 }
           if (Test-Path "$dir\Kon.old.exe") { Write-Host '::error::o Kon estava em uso ao instalar por cima'; exit 1 }
