@@ -155,13 +155,15 @@ fn http_err(e: ureq::Error) -> E {
 }
 fn is_gone(e: &E) -> bool { e.0 == "404" || { let m = e.1.to_lowercase(); m.contains("no longer available") || m.contains("not found") || m.contains("is not supported") } }
 
-fn sse(reader: impl std::io::Read, alive: &dyn Fn() -> bool, mut on: impl FnMut(&Value)) {
+fn sse(reader: impl std::io::Read, alive: &dyn Fn() -> bool, mut on: impl FnMut(&Value)) -> bool {
     for line in BufReader::new(reader).lines() {
-        let Ok(line) = line else { break };
+        let Ok(line) = line else { return false }; // a conexão caiu no meio da resposta
         if !alive() { break; } // você fez outra pergunta ou fechou: para de ler
         if let Some(d) = line.strip_prefix("data:") { if let Ok(v) = serde_json::from_str::<Value>(d.trim()) { on(&v); } }
     }
+    true
 }
+const CUT: &str = "\n\n(A conexão caiu e a resposta ficou incompleta. Pergunte de novo.)";
 
 fn gemini(req: &Req, model: &str, h: &[Msg], on_text: &dyn Fn(&str), alive: &dyn Fn() -> bool) -> Result<Out, E> {
     let contents: Vec<Value> = h.iter().map(|m| match &m.att {
@@ -173,7 +175,7 @@ fn gemini(req: &Req, model: &str, h: &[Msg], on_text: &dyn Fn(&str), alive: &dyn
     let url = format!("https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse");
     let r = ureq::post(&url).set("x-goog-api-key", &req.key).timeout(Duration::from_secs(90)).send_json(body).map_err(http_err)?;
     let mut sources: Vec<(String, String)> = vec![]; let mut tokens = 0;
-    sse(r.into_reader(), alive, |v| {
+    let whole = sse(r.into_reader(), alive, |v| {
         if let Some(t) = v["usageMetadata"]["totalTokenCount"].as_u64() { tokens = t; }
         let c = &v["candidates"][0];
         if let Some(parts) = c["content"]["parts"].as_array() { for p in parts { if p["thought"].as_bool() == Some(true) { continue; } if let Some(t) = p["text"].as_str() { on_text(t); } } }
@@ -181,6 +183,7 @@ fn gemini(req: &Req, model: &str, h: &[Msg], on_text: &dyn Fn(&str), alive: &dyn
             for g in gc { if let Some(u) = g["web"]["uri"].as_str() { if !sources.iter().any(|s| s.0 == u) && sources.len() < 6 { sources.push((u.into(), g["web"]["title"].as_str().unwrap_or(u).into())); } } }
         }
     });
+    if !whole && alive() { on_text(CUT); }
     Ok(Out { sources, fell_back: None, tokens })
 }
 
@@ -222,11 +225,11 @@ fn claude(req: &Req, h: &[Msg], on_text: &dyn Fn(&str), alive: &dyn Fn() -> bool
         Some(a) => json!({"role": "user", "content": [{"type": if a.pdf { "document" } else { "image" }, "source": {"type": "base64", "media_type": a.mime, "data": a.data}}, {"type": "text", "text": m.text}]}),
         None => json!({"role": if m.user { "user" } else { "assistant" }, "content": m.text}),
     }).collect();
-    let body = json!({"model": req.model, "max_tokens": 1200, "system": req.system, "messages": msgs, "stream": true});
+    let body = json!({"model": req.model, "max_tokens": 4000, "system": req.system, "messages": msgs, "stream": true});
     let r = ureq::post("https://api.anthropic.com/v1/messages").set("x-api-key", &req.key).set("anthropic-version", "2023-06-01")
         .timeout(Duration::from_secs(90)).send_json(body).map_err(http_err)?;
     let mut tokens = 0u64; let mut err = None;
-    sse(r.into_reader(), alive, |v| match v["type"].as_str() {
+    let whole = sse(r.into_reader(), alive, |v| match v["type"].as_str() {
         Some("content_block_delta") => if let Some(t) = v["delta"]["text"].as_str() { on_text(t) },
         Some("message_start") => { let u = &v["message"]["usage"]; tokens += ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"].iter().map(|k| u[k].as_u64().unwrap_or(0)).sum::<u64>(); }
         Some("message_delta") => tokens += v["usage"]["output_tokens"].as_u64().unwrap_or(0),
@@ -234,6 +237,7 @@ fn claude(req: &Req, h: &[Msg], on_text: &dyn Fn(&str), alive: &dyn Fn() -> bool
         _ => {}
     });
     if let Some(e) = err { return Err(e); }
+    if !whole && alive() { on_text(CUT); }
     Ok(Out { sources: vec![], fell_back: None, tokens })
 }
 

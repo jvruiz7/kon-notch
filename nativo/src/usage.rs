@@ -44,14 +44,20 @@ pub fn refresh(st: &Shared, plan: String, repaint: impl Fn() + Send + 'static) {
     });
 }
 
-fn price(m: &str) -> (f64, f64) {
-    let m = m.to_lowercase();
-    if m.contains("opus-4-0") || m.contains("opus-4-1") || m.contains("opus-4-2025") || m.contains("claude-3-opus") { (15.0, 75.0) }
-    else if m.contains("opus") { (5.0, 25.0) }
-    else if m.contains("haiku") { if m.contains("3-5") || m.contains("3-haiku") { (0.8, 4.0) } else { (1.0, 5.0) } }
-    else { (3.0, 15.0) }
+/// Versão do modelo: "claude-opus-5-6" e "claude-opus-4-20250514" → (5, 6) e (4, 0); "claude-3-5-haiku" → (3, 5).
+fn version(m: &str) -> (u32, u32) {
+    let mut n = m.split('-').filter(|p| p.len() <= 2).filter_map(|p| p.parse::<u32>().ok());
+    (n.next().unwrap_or(0), n.next().unwrap_or(0))
 }
-fn family(m: &str) -> &'static str { let m = m.to_lowercase(); if m.contains("opus") { "Opus" } else if m.contains("haiku") { "Haiku" } else if m.contains("sonnet") { "Sonnet" } else if m.contains("fable") { "Fable" } else { "Outros" } }
+/// US$ por milhão de tokens (entrada, saída, leitura do cache), da tabela da Anthropic de dezembro de 2026.
+fn price(m: &str, prompt: u64) -> (f64, f64, f64) {
+    let m = m.to_lowercase(); let v = version(&m);
+    if m.contains("fable") || m.contains("mythos") { if v >= (5, 2) { (8.0, 40.0, 0.2) } else if v == (5, 1) { (10.0, 50.0, 0.25) } else { (10.0, 50.0, 1.0) } }
+    else if m.contains("opus") { if v < (4, 5) { (15.0, 75.0, 1.5) } else if v < (5, 5) { (5.0, 25.0, 0.5) } else { (4.0, 20.0, 0.2) } }
+    else if m.contains("haiku") { if v < (4, 0) { (0.8, 4.0, 0.08) } else if v < (5, 0) { (1.0, 5.0, 0.1) } else if prompt > 100_000 { (0.5, 2.5, 0.05) } else { (0.1, 0.5, 0.01) } }
+    else if v >= (5, 5) { (2.0, 10.0, 0.1) } else if v >= (5, 0) { (2.0, 10.0, 0.2) } else { (3.0, 15.0, 0.3) }
+}
+fn family(m: &str) -> &'static str { let m = m.to_lowercase(); if m.contains("opus") { "Opus" } else if m.contains("haiku") { "Haiku" } else if m.contains("sonnet") { "Sonnet" } else if m.contains("fable") { "Fable" } else if m.contains("mythos") { "Mythos" } else { "Outros" } }
 fn plan_limit(p: &str) -> Option<u64> { match p { "pro" => Some(19_000), "max5" => Some(88_000), "max20" => Some(220_000), _ => None } }
 
 fn roots() -> Vec<PathBuf> {
@@ -142,8 +148,8 @@ fn compute(plan: &str, cache: &mut HashMap<PathBuf, FileCache>) -> Usage {
     struct B { start: i64, end: i64, last: i64, used: u64 }
     let mut blocks: Vec<B> = vec![];
     for e in &all {
-        let (pi, po) = price(&e.model);
-        let cost = (e.input as f64 * pi + e.output as f64 * po + e.cw as f64 * pi * 1.25 + e.cr as f64 * pi * 0.1) / 1e6;
+        let (pi, po, pr) = price(&e.model, e.input + e.cw + e.cr);
+        let cost = (e.input as f64 * pi + e.output as f64 * po + e.cw as f64 * pi * 1.25 + e.cr as f64 * pr) / 1e6;
         let tokens = e.input + e.output + e.cw + e.cr;
         let sd = start_of_day(e.t);
         if let Some(d) = days.iter_mut().find(|d| d.0 == sd) { d.1 += tokens; d.2 += cost; week.0 += tokens; week.1 += cost; }
@@ -179,6 +185,11 @@ pub fn fmt_left(ms: i64) -> String {
 #[cfg(test)]
 mod t {
     use super::*;
+    #[test] fn precos() {
+        assert_eq!(price("claude-opus-5-6", 0).0, 4.0); assert_eq!(price("claude-opus-4-5-20251101", 0).0, 5.0); assert_eq!(price("claude-opus-4-20250514", 0).0, 15.0);
+        assert_eq!(price("claude-sonnet-5-6", 0), (2.0, 10.0, 0.1)); assert_eq!(price("claude-sonnet-4-6", 0).0, 3.0); assert_eq!(price("claude-haiku-5-5", 10).0, 0.1);
+        assert_eq!(price("claude-3-5-haiku-20241022", 0).0, 0.8); assert_eq!(price("claude-fable-5-2", 0).1, 40.0); assert_eq!(price("claude-fable-5", 0).2, 1.0);
+    }
     #[test] fn conta() {
         let dir = std::env::temp_dir().join("kon-usage-test/projects/p");
         let _ = std::fs::create_dir_all(&dir);

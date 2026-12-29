@@ -28,6 +28,7 @@ mod secrets;
 mod settings;
 mod sounds;
 mod stash;
+mod store;
 mod system;
 mod ui;
 
@@ -38,6 +39,8 @@ const WIN_H: f32 = 560.0;
 
 fn main() -> eframe::Result<()> {
     platform::log(&format!("início v{} args={:?} exe={:?}", env!("CARGO_PKG_VERSION"), std::env::args().skip(1).collect::<Vec<_>>(), std::env::current_exe().ok()));
+    // o desinstalador chama isto: sem o Kon, o Claude Code ficaria tentando falar com ele a cada comando
+    if std::env::args().any(|a| a == "--limpar") { let _ = claude::uninstall_hooks_if_any(); return Ok(()); }
     if std::env::args().any(|a| a == "--uninstall") { installer::uninstall(); return Ok(()); }
     if !installer::single_instance() { platform::log("outra cópia já está aberta: saindo"); return Ok(()); }
     if installer::ensure_installed() { platform::log("instalado: abrindo a cópia instalada e saindo"); return Ok(()); }

@@ -216,6 +216,8 @@ mod imp {
             let mut cls = [0u16; 64];
             let n = GetClassNameW(fg, &mut cls);
             let c = String::from_utf16_lossy(&cls[..n.max(0) as usize]);
+            // Iniciar, Pesquisar, Alt+Tab, Visão de Tarefas e a captura de tela cobrem o monitor, mas não são um programa em tela cheia
+            if matches!(c.as_str(), "Windows.UI.Core.CoreWindow" | "XamlExplorerHostIslandWindow" | "MultitaskingViewFrame" | "ForegroundStaging" | "ScreenClippingWindow") { return (false, false); }
             if c == "Progman" || c == "WorkerW" || c == "Shell_TrayWnd" || c == "Shell_SecondaryTrayWnd" { return (false, false); }
             let mon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
             // só importa o que está no monitor do Kon

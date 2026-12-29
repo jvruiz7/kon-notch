@@ -17,6 +17,9 @@ pub fn new() -> Shared { Arc::new(Mutex::new(State::default())) }
 fn ver(s: &str) -> Vec<u32> { s.trim_start_matches(|c: char| !c.is_ascii_digit()).split('.').map(|x| x.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse().unwrap_or(0)).collect() }
 pub fn newer(remote: &str, local: &str) -> bool { ver(remote) > ver(local) }
 
+/// Marca a última busca como feita há 3h50.
+fn soon() -> Option<std::time::Instant> { std::time::Instant::now().checked_sub(std::time::Duration::from_secs(4 * 3600 - 600)) }
+fn net(e: ureq::Error) -> String { match e { ureq::Error::Status(c, _) => format!("o servidor respondeu {c}"), _ => "sem conexão com a internet".into() } }
 fn sha256_hex(b: &[u8]) -> String { use sha2::Digest; sha2::Sha256::digest(b).iter().map(|x| format!("{x:02x}")).collect() }
 
 /// Procura uma versão nova (no máximo a cada 4 h, a não ser que `force`) e já baixa.
@@ -30,10 +33,11 @@ pub fn check(st: &Shared, force: bool, repaint: impl Fn() + Send + 'static) {
     }
     let st = st.clone();
     std::thread::spawn(move || {
-        let set = |s: St| { st.lock().unwrap().st = s; };
+        // com erro (ligou o PC e o Wi-Fi ainda não entrou), tenta de novo em 10 min em vez de esperar 4 h
+        let set = |s: St| { let mut g = st.lock().unwrap(); if matches!(s, St::Error(_)) { g.last = soon(); } g.st = s; };
         let list: Result<serde_json::Value, String> = ureq::get(&format!("https://api.github.com/repos/{REPO}/releases?per_page=30"))
             .set("User-Agent", "Kon").set("Accept", "application/vnd.github+json").timeout(std::time::Duration::from_secs(15))
-            .call().map_err(|e| e.to_string()).and_then(|r| r.into_json().map_err(|e| e.to_string()));
+            .call().map_err(net).and_then(|r| r.into_json().map_err(|e| e.to_string()));
         let list = match list { Ok(l) => l, Err(e) => { set(St::Error(e)); repaint(); return; } };
         let best = list.as_array().into_iter().flatten()
             .filter(|r| !r["draft"].as_bool().unwrap_or(false) && r["tag_name"].as_str().map_or(false, |t| t.starts_with("nativo-v")))
@@ -47,12 +51,13 @@ pub fn check(st: &Shared, force: bool, repaint: impl Fn() + Send + 'static) {
         let want = asset.and_then(|a| a["digest"].as_str()).and_then(|d| d.strip_prefix("sha256:")).map(|d| d.to_lowercase());
         let Some(url) = asset.and_then(|a| a["browser_download_url"].as_str()).map(String::from)
             else { set(St::Error("a versão nova não tem o Kon.exe".into())); repaint(); return };
+        let Some(want) = want else { set(St::Error("a versão nova veio sem a conferência de segurança".into())); repaint(); return };
         set(St::Downloading(0)); repaint();
         let dir = crate::platform::data_dir().join("update");
         let _ = std::fs::create_dir_all(&dir);
         let dest = dir.join(format!("Kon-{v}.exe"));
         let res: Result<(), String> = (|| {
-            let r = ureq::get(&url).set("User-Agent", "Kon").timeout(std::time::Duration::from_secs(300)).call().map_err(|e| e.to_string())?;
+            let r = ureq::get(&url).set("User-Agent", "Kon").timeout(std::time::Duration::from_secs(300)).call().map_err(net)?;
             let total: u64 = r.header("Content-Length").and_then(|x| x.parse().ok()).unwrap_or(0);
             let mut rd = r.into_reader();
             let tmp = dest.with_extension("part");
@@ -70,11 +75,11 @@ pub fn check(st: &Shared, force: bool, repaint: impl Fn() + Send + 'static) {
             // confere que é mesmo um executável do Windows antes de aceitar
             let head = std::fs::read(&tmp).map_err(|e| e.to_string())?;
             if head.get(0..2) != Some(b"MZ") { return Err("arquivo baixado inválido".into()); }
-            if let Some(w) = &want { if sha256_hex(&head) != *w { let _ = std::fs::remove_file(&tmp); return Err("o arquivo baixado não confere com o publicado".into()); } }
+            { if sha256_hex(&head) != want { let _ = std::fs::remove_file(&tmp); return Err("o arquivo baixado não confere com o publicado".into()); } }
             std::fs::rename(&tmp, &dest).map_err(|e| e.to_string())
         })();
         let mut g = st.lock().unwrap();
-        match res { Ok(()) => { g.st = St::Ready(v.clone()); g.version = v; g.file = Some(dest); } Err(e) => g.st = St::Error(e) }
+        match res { Ok(()) => { g.st = St::Ready(v.clone()); g.version = v; g.file = Some(dest); } Err(e) => { g.last = soon(); g.st = St::Error(e) } }
         drop(g); repaint();
     });
 }

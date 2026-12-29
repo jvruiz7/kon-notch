@@ -100,7 +100,7 @@ pub struct KonApp {
     hit: Arc<Mutex<Hit>>,
     passthrough: bool,
     /// Você fechou o painel com o mouse ainda em cima (Esc, atalho, engrenagem): só reabre depois que o mouse sair.
-    hold: bool, hover_view: View,
+    hold: bool, hover_view: View, from_panel: bool,
     hover_since: Option<Instant>,
     leave_since: Option<Instant>,
     placed: bool,
@@ -171,6 +171,7 @@ pub struct KonApp {
     ta: Arc<Mutex<TextAct>>,
     art: Option<(String, egui::TextureHandle)>,
     art_color: Option<Color32>,
+    art_bad: String,
     lyr: lyrics::Shared,
     lyr_y: f32,
     success_at: Option<Instant>,
@@ -239,13 +240,13 @@ impl KonApp {
             // KON_DEMO=painel abre já com o painel (só para capturas de teste)
             view: match std::env::var("KON_DEMO").as_deref() { Ok("painel") => View::Panel, Ok("traduzir") => View::Translate, Ok("texto") => View::TextAct, Ok("perguntar") => View::Ask, Ok("soltar") => View::Drop, _ => View::Compact },
             w: Spring::new(COMPACT.x), h: Spring::new(COMPACT.y),
-            hit, passthrough: false, hold: false, hover_view: View::Compact,
+            hit, passthrough: false, hold: false, hover_view: View::Compact, from_panel: false,
             hover_since: None, leave_since: None,
             placed: false,
             last_frame: Instant::now(),
             blink_at: Instant::now() + Duration::from_millis(3800),
             focus: Focus { total: mins * 60, left: (mins * 60) as f32, running_until: None, finished_at: None },
-            weather, loc, cal_month: false, tasks: Tasks::load(), sys, sys_on, art: None, art_color: None, lyr: lyrics::new(), lyr_y: 0.0, success_at: None, clips, clip_scroll: 0.0, toast_msg: None, ctoast: None, quick: quick::load(), qform: None, qedit: false, sys_alerts, usage: usage::new(), claude_usage_tab: std::env::var("KON_USAGE").is_ok(), usage_at: None, sheet_scroll: 0.0, sleep_until: None, inuse: { let c = cc.egui_ctx.clone(); inuse::start(move || c.request_repaint()) }, sheet_tab: if std::env::var("KON_SHEET").as_deref() == Ok("pages") { 1 } else { 0 }, show_key: false, loc_menu: false, ics_in: None, vol_dragging: false, report_state: 0, report_note: String::new(), report_shot: false, report_result: None, ob_step: 0, cal: Arc::new(Mutex::new(calendar::State::default())), cal_ctx: cc.egui_ctx.clone(), upd: updater::new(), drag_page: None, ask: Arc::new(Mutex::new(ai::Ask::default())), ask_q: std::env::var("KON_Q").unwrap_or_default(), ask_rows: 0.0, hot: { let c = cc.egui_ctx.clone(); hotkeys::start(move || c.request_repaint()) }, key_in: [String::new(), String::new()], model_in: [String::new(), String::new()], copied_at: None, dbg_last: String::new(), dismissed: vec![], meeting_sounded: None, key_sounded: false, fg: Arc::new(Mutex::new((false, false, None))), hud_at: None, vol_seen: None, perm_count: 0, dnd_prev: None, hidden: false, capture_applied: None, rems: reminders::load(), due: vec![], tr: Arc::new(Mutex::new(Tr { src: "Detect".into(), tgt: "English".into(), ..Default::default() })), ta: Arc::new(Mutex::new(if std::env::var("KON_DEMO").as_deref() == Ok("texto") { TextAct { text: "oi pessoal, segue o orçamento atualizado da obra, qualquer coisa me avisa".into(), ..Default::default() } } else { TextAct::default() })), stash: Stash::load(), claude: { let c = cc.egui_ctx.clone(); claude::start(approvals0, move || c.request_repaint()) }, hooks_on: claude::hooks_state().0, hooks_err: None, files_scroll: 0.0, drop_back: None, adding: None, editing: false, focusable: false, ocr_shot: None, ocr: Arc::new(Mutex::new(OcrRes::default())), ocr_q: String::new(), ask_file: None, dict: Arc::new(Mutex::new((false, None, 0))), rates: calc::rates_new(), drop_zone: 0, diag_at: None, diag_n: 0, drag_req: None, dragging_out: None, drop_prev: None, drop_rects: [Rect::NOTHING; 3], zip_res: Arc::new(Mutex::new(None)),
+            weather, loc, cal_month: false, tasks: Tasks::load(), sys, sys_on, art: None, art_color: None, art_bad: String::new(), lyr: lyrics::new(), lyr_y: 0.0, success_at: None, clips, clip_scroll: 0.0, toast_msg: None, ctoast: None, quick: quick::load(), qform: None, qedit: false, sys_alerts, usage: usage::new(), claude_usage_tab: std::env::var("KON_USAGE").is_ok(), usage_at: None, sheet_scroll: 0.0, sleep_until: None, inuse: { let c = cc.egui_ctx.clone(); inuse::start(move || c.request_repaint()) }, sheet_tab: if std::env::var("KON_SHEET").as_deref() == Ok("pages") { 1 } else { 0 }, show_key: false, loc_menu: false, ics_in: None, vol_dragging: false, report_state: 0, report_note: String::new(), report_shot: false, report_result: None, ob_step: 0, cal: Arc::new(Mutex::new(calendar::State::default())), cal_ctx: cc.egui_ctx.clone(), upd: updater::new(), drag_page: None, ask: Arc::new(Mutex::new(ai::Ask::default())), ask_q: std::env::var("KON_Q").unwrap_or_default(), ask_rows: 0.0, hot: { let c = cc.egui_ctx.clone(); hotkeys::start(move || c.request_repaint()) }, key_in: [String::new(), String::new()], model_in: [String::new(), String::new()], copied_at: None, dbg_last: String::new(), dismissed: vec![], meeting_sounded: None, key_sounded: false, fg: Arc::new(Mutex::new((false, false, None))), hud_at: None, vol_seen: None, perm_count: 0, dnd_prev: None, hidden: false, capture_applied: None, rems: reminders::load(), due: vec![], tr: Arc::new(Mutex::new(Tr { src: "Detect".into(), tgt: "English".into(), ..Default::default() })), ta: Arc::new(Mutex::new(if std::env::var("KON_DEMO").as_deref() == Ok("texto") { TextAct { text: "oi pessoal, segue o orçamento atualizado da obra, qualquer coisa me avisa".into(), ..Default::default() } } else { TextAct::default() })), stash: Stash::load(), claude: { let c = cc.egui_ctx.clone(); claude::start(approvals0, move || c.request_repaint()) }, hooks_on: claude::hooks_state().0, hooks_err: None, files_scroll: 0.0, drop_back: None, adding: None, editing: false, focusable: false, ocr_shot: None, ocr: Arc::new(Mutex::new(OcrRes::default())), ocr_q: String::new(), ask_file: None, dict: Arc::new(Mutex::new((false, None, 0))), rates: calc::rates_new(), drop_zone: 0, diag_at: None, diag_n: 0, drag_req: None, dragging_out: None, drop_prev: None, drop_rects: [Rect::NOTHING; 3], zip_res: Arc::new(Mutex::new(None)),
             _tray: tray::Tray::new(cc.egui_ctx.clone()),
             quit: false,
             win_open: std::env::var("KON_DEMO").as_deref() == Ok("ajustes"), win_sec: std::env::var("KON_SEC").ok().and_then(|s| s.parse().ok()).unwrap_or(0), win_scroll: 0.0, win_msg: None, win_pos: None, win_focus: true, win_raise: 0,
@@ -423,7 +424,14 @@ impl eframe::App for KonApp {
         // esconder em tela cheia (jogo, vídeo, apresentação) — volta sozinho; pedidos e lembretes aparecem mesmo assim
         let full = self.fg.lock().unwrap().0 && self.settings.hide_fullscreen && self.claude.lock().unwrap().perms.is_empty() && self.due.is_empty() && self.view == View::Compact && !self.win_open && self.ocr_shot.is_none();
         HIDE_FULL.store(self.settings.hide_fullscreen, Ordering::Relaxed);
-        NEXT_REM.store(self.rems.iter().filter(|r| !r.fired).map(|r| r.at).min().unwrap_or(i64::MAX), Ordering::Relaxed);
+        // o que precisa acordar a ilha escondida por uma tela cheia: lembrete, fim do Foco, timer para dormir e reunião
+        {
+            let ms = chrono::Utc::now().timestamp_millis();
+            let of = |t: Instant| ms + t.saturating_duration_since(now).as_millis() as i64;
+            let meet = self.cal.lock().unwrap().events.iter().filter(|e| !e.all_day && e.start > ms - 5 * 60_000 && !self.dismissed.contains(&format!("mt-{}", e.id))).map(|e| e.start - 2 * 60_000).min();
+            let next = [self.rems.iter().filter(|r| !r.fired).map(|r| r.at).min(), self.focus.running_until.map(of), self.sleep_until.map(of), meet.filter(|_| !self.settings.dnd)].into_iter().flatten().min();
+            NEXT_REM.store(next.unwrap_or(i64::MAX), Ordering::Relaxed);
+        }
         if full != self.hidden || (cfg!(windows) && self.placed && crate::platform::is_visible() == full) { self.hidden = full; crate::platform::set_visible(!full); crate::platform::log(&format!("tela cheia={full} → {}", if full { "escondido" } else { "visível" })); }
         if self.diag_at.map_or(true, |t| t.elapsed() > Duration::from_secs(if self.diag_n < 10 { 2 } else { 30 })) {
             self.diag_at = Some(now); self.diag_n += 1;
@@ -545,6 +553,8 @@ impl eframe::App for KonApp {
             if look.processing { ui.ctx().request_repaint_after(Duration::from_millis(50)); }
             draw_island(ui.painter(), rect, self.view, &look);
             let open = ((self.h.v - COMPACT.y) / (PANEL.y - COMPACT.y)).clamp(0.0, 1.0);
+            // as páginas só aparecem no painel (e enquanto ele fecha), nunca atrás de um cartão alto
+            if self.view != View::Compact { self.from_panel = self.view == View::Panel; }
             if self.view == View::Remind || self.view == View::Ocr || self.view == View::Drop {}
             else if self.view == View::Perm || (self.w.v > 400.0 && self.h.v < 120.0) {
                 let a = ((self.h.v - COMPACT.y) / (100.0 - COMPACT.y)).clamp(0.0, 1.0);
@@ -562,7 +572,7 @@ impl eframe::App for KonApp {
             } else if self.view == View::Sheet {
                 let a = ((self.h.v - 300.0) / 170.0).clamp(0.0, 1.0);
                 if a > 0.3 { self.draw_welcome_sheet(ui, rect, (a - 0.3) / 0.7); }
-            } else if open > 0.55 && !(self.h.v > PANEL.y + 20.0) {
+            } else if self.from_panel && open > 0.55 && !(self.h.v > PANEL.y + 20.0) {
                 let alpha = ((open - 0.55) / 0.45).clamp(0.0, 1.0);
                 self.draw_panel(ui, rect, &m, blink, alpha);
             }
@@ -619,7 +629,7 @@ impl KonApp {
                         let rsp = ui.interact(br, ui.id().with("mtenter"), Sense::click());
                         p.rect_filled(br, CornerRadius::same(11), fade(Color32::WHITE, alpha));
                         p.text(br.center(), Align2::CENTER_CENTER, "Entrar", bold(11.0), fade(Color32::BLACK, alpha));
-                        if rsp.clicked() { let _ = quick::open_shell(link); }
+                        if rsp.clicked() { let _ = quick::open_web(link); }
                         right = br.left() - 8.0;
                     }
                     let t = if mins > 0 { format!("Em {mins} min · {}", mt.title) } else { format!("Agora · {}", mt.title) };
@@ -887,7 +897,7 @@ impl KonApp {
         let (title, sub, mood) = match kind {
             "key" => { let prov = self.clips.lock().unwrap().key_offer.clone().unwrap_or_default(); let has = !(if prov == "anthropic" { &self.settings.anthropic_key_enc } else { &self.settings.gemini_key_enc }).is_empty();
                 (format!("Chave do {} copiada", if prov == "anthropic" { "Claude" } else { "Gemini" }), if has { "Trocar pela chave salva no Kon?".to_string() } else { "Usar no Kon? Fica criptografada só neste computador.".to_string() }, Mood::Attention) }
-            "reminder" => { let rem = self.due[0].clone(); (rem.text.clone(), format!("Lembrete das {}{}", fmt_hm(rem.at), if self.due.len() > 1 { format!(" · +{}", self.due.len() - 1) } else { String::new() }), Mood::Attention) }
+            "reminder" => { let rem = self.due[0].clone(); (rem.text.clone(), format!("Lembrete {}{}{}", { let d = chrono::Local.timestamp_millis_opt(rem.at).single().unwrap_or_else(chrono::Local::now); if d.date_naive() == chrono::Local::now().date_naive() { "das ".to_string() } else { d.format("de %d/%m às ").to_string() } }, fmt_hm(rem.at), if self.due.len() > 1 { format!(" · +{}", self.due.len() - 1) } else { String::new() }), Mood::Attention) }
             "update" => { let v = self.upd.lock().unwrap().version.clone(); (format!("Kon {v} pronto para instalar"), "Baixado em segundo plano · reinicia em segundos".to_string(), Mood::Done) }
             _ => { let Some(m) = self.meeting_soon() else { return }; let now = chrono::Utc::now().timestamp_millis(); (m.title.clone(), if m.start > now { format!("Começa às {}{}", fmt_hm(m.start), if m.link.is_some() { " · link pronto" } else { "" }) } else { format!("Começou às {}", fmt_hm(m.start)) }, Mood::Attention) }
         };
@@ -928,7 +938,7 @@ impl KonApp {
             }
             "update" => { if primary { self.install_update(); } else if secondary { let v = self.upd.lock().unwrap().version.clone(); self.dismissed.push(format!("upd-{v}")); } }
             _ if primary || secondary => {
-                if let Some(m) = self.meeting_soon() { if primary { if let Some(l) = &m.link { let _ = quick::open_shell(l); } } self.dismissed.push(format!("mt-{}", m.id)); }
+                if let Some(m) = self.meeting_soon() { if primary { if let Some(l) = &m.link { let _ = quick::open_web(l); } } self.dismissed.push(format!("mt-{}", m.id)); }
             }
             _ => {}
         }
@@ -937,7 +947,7 @@ impl KonApp {
     fn outfit(&self) -> Outfit {
         if self.settings.outfit != "auto" { return Outfit::from_id(&self.settings.outfit); }
         let all_done = !self.tasks.list.is_empty() && self.tasks.list.iter().all(|t| t.done);
-        if self.claude.lock().unwrap().live.status == CStatus::Working { Outfit::Helmet }
+        if self.claude.lock().unwrap().live.working() { Outfit::Helmet }
         else if self.media.snapshot().playing { Outfit::Headphones }
         else if self.focus.running_until.is_some() { Outfit::Sunglasses }
         else if all_done { Outfit::Crown }
@@ -960,7 +970,7 @@ impl KonApp {
         let l = self.claude.lock().unwrap().live.clone();
         match self.page {
             Page::Music => Mood::Music, Page::Focus => Mood::Calm,
-            Page::Claude => if l.status == CStatus::Done { Mood::Done } else if l.status == CStatus::Working { Mood::Working } else { Mood::Idle },
+            Page::Claude => if l.status == CStatus::Done { Mood::Done } else if l.working() { Mood::Working } else { Mood::Idle },
             Page::Sleep => if self.settings.dnd { Mood::Sleep } else { Mood::Calm },
             _ => self.compact_mood(m),
         }
@@ -979,7 +989,7 @@ impl KonApp {
         let l = self.claude.lock().unwrap().live.clone();
         let dragging = ui.ctx().input(|i| !i.raw.hovered_files.is_empty());
         let processing = dragging || (self.view == View::Ask && matches!(askst.phase, ai::Phase::Thinking | ai::Phase::Streaming))
-            || (self.view == View::Translate && trst == 1) || (self.view == View::Compact && self.compact_mode(m) == "claude" && l.status == CStatus::Working);
+            || (self.view == View::Translate && trst == 1) || (self.view == View::Compact && self.compact_mode(m) == "claude" && l.working());
         let ask_err = self.view == View::Ask && askst.error.as_ref().map_or(false, |e| e.0 != "NO_KEY");
         let toast_err = self.view == View::Compact && self.ctoast.as_ref().map_or(false, |c| c.2 && c.1.elapsed() < Duration::from_secs(4));
         let claude_recent = l.done_at.map_or(false, |d| d.elapsed() < Duration::from_secs(12));
@@ -1057,7 +1067,7 @@ impl KonApp {
                 let lc = fade(Color32::from_rgba_unmultiplied(125, 211, 252, if lrsp.hovered() { 255 } else { 204 }), alpha);
                 p.text(pos2(area.right() - 13.0, y + 8.0), Align2::RIGHT_CENTER, "Obter chave", FontId::proportional(10.5), lc);
                 p.text(pos2(area.right(), y + 8.0), Align2::RIGHT_CENTER, ic::EXTERNAL_LINK, icon_font(9.0), lc);
-                if lrsp.clicked() { let _ = quick::open_shell(link); }
+                if lrsp.clicked() { let _ = quick::open_web(link); }
                 y += 20.0;
                 let fr = Rect::from_min_size(pos2(area.left(), y), vec2(w, 32.0));
                 p.rect_filled(fr, CornerRadius::same(8), dim(15));
@@ -1172,14 +1182,14 @@ impl KonApp {
             self.tofu(ui, pos2(area.left() + 17.0, area.top() + 20.0), 1.3, Mood::Done, false, alpha);
             p.text(pos2(area.left() + 46.0, area.top() + 12.0), Align2::LEFT_CENTER, "Relatório pronto", bold(14.0), dim(255));
             p.text(pos2(area.left() + 46.0, area.top() + 30.0), Align2::LEFT_CENTER, if zip.is_some() { "Salvei o arquivo .zip na sua Área de Trabalho." } else { "Abra a página para enviar." }, FontId::proportional(11.5), dim(165));
-            let mut job = egui::text::LayoutJob::single_section("Abra a página no GitHub, arraste o arquivo para lá e clique em Submit new issue. Também pode mandar o arquivo direto no chat.".into(), egui::TextFormat { font_id: FontId::proportional(11.5), color: dim(185), line_height: Some(15.0), ..Default::default() });
+            let mut job = egui::text::LayoutJob::single_section("Abra a página no GitHub, arraste o arquivo para lá e clique em Submit new issue. Essa página é pública: confira o print antes de enviar.".into(), egui::TextFormat { font_id: FontId::proportional(11.5), color: dim(185), line_height: Some(15.0), ..Default::default() });
             job.wrap.max_width = area.width();
             let g = ui.fonts_mut(|f| f.layout_job(job));
             p.galley(pos2(area.left(), area.top() + 54.0), g, Color32::WHITE);
             let mut rx = area.left() + 400.0;
             let by = area.top() + 110.0;
             if let Some(z) = &zip { if small_pill(ui, &p, &mut rx, by, Some(ic::FOLDER_OPEN), "Mostrar arquivo", false, alpha) { stash::reveal(&z.to_string_lossy()); } }
-            if small_pill(ui, &p, &mut rx, by, Some(ic::EXTERNAL_LINK), "Abrir no GitHub", true, alpha) { let _ = quick::open_shell(&url); }
+            if small_pill(ui, &p, &mut rx, by, Some(ic::EXTERNAL_LINK), "Abrir no GitHub", true, alpha) { let _ = quick::open_web(&url); }
         }
     }
 
@@ -1224,9 +1234,11 @@ impl KonApp {
                     ai::add_kon_tokens(tokens);
                     let mut g = st.lock().unwrap();
                     if g.req != id { return; }
+                    let err = r.as_ref().err().map(|e| ai::friendly(&e.0, &e.1, engine));
                     match r.ok().and_then(|t| tr::parse(&t)) {
                         Some((det, out)) => { g.detected = det; g.out = Some(out); g.engine = engine.into(); g.status = 2; }
-                        None => local(&mut g),
+                        // a IA falhou: tenta a tradução offline; se não der, diz o motivo de verdade
+                        None => { local(&mut g); if g.status == 3 { g.out = Some(err.unwrap_or_else(|| format!("O {engine} não devolveu a tradução. Tente de novo."))); } }
                     }
                     drop(g); c.request_repaint();
                 });
@@ -1861,7 +1873,7 @@ impl KonApp {
                 pc.rect_filled(sr, CornerRadius::same(11), Color32::from_white_alpha(if rsp.hovered() { 36 } else { 18 }));
                 pc.text(pos2(sr.left() + 9.0, sy), Align2::LEFT_CENTER, format!("{}", i + 1), FontId::proportional(10.5), Color32::from_rgba_unmultiplied(125, 211, 252, 204));
                 pc.text(pos2(sr.left() + 20.0, sy), Align2::LEFT_CENTER, t, FontId::proportional(10.5), Color32::from_white_alpha(178));
-                if rsp.clicked() { let _ = quick::open_shell(url); }
+                if rsp.clicked() { let _ = quick::open_web(url); }
                 sx += w + 4.0;
             }
         }
@@ -1974,7 +1986,8 @@ impl KonApp {
             None if m.active => { let c = ctx.clone(); fallback = lyrics::cover_fallback(&self.lyr, &m.title, &m.artist, move || c.request_repaint()); match &fallback { Some(b) => b, None => { self.art = None; self.art_color = None; return } } }
             None => { self.art = None; self.art_color = None; return }
         };
-        if self.art.as_ref().map_or(false, |(k, _)| *k == m.art_key) { return; }
+        if self.art.as_ref().map_or(false, |(k, _)| *k == m.art_key) || self.art_bad == m.art_key { return; }
+        self.art_bad.clear();
         if let Ok(img) = image::load_from_memory(bytes) {
             // cor dominante da capa (puxada para as mais saturadas), como no Kon atual: pinta o brilho e as barras
             let small = img.thumbnail_exact(12, 12).to_rgba8();
@@ -1984,7 +1997,7 @@ impl KonApp {
             let img = img.thumbnail(256, 256).to_rgba8();
             let ci = egui::ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], img.as_raw());
             self.art = Some((m.art_key.clone(), ctx.load_texture("capa", ci, egui::TextureOptions::LINEAR)));
-        }
+        } else { self.art = None; self.art_color = None; self.art_bad = m.art_key.clone(); } // capa ilegível: não deixa a da música anterior
     }
 
     fn cover(&self, ui: &mut egui::Ui, r: Rect, radius: u8, alpha: f32, big_icon: f32) {
@@ -2010,10 +2023,10 @@ impl KonApp {
 
     fn claude_busy(&self) -> bool {
         let g = self.claude.lock().unwrap();
-        g.live.status == CStatus::Working || g.live.done_at.map_or(false, |d| d.elapsed() < Duration::from_secs(12))
+        g.live.working() || g.live.done_at.map_or(false, |d| d.elapsed() < Duration::from_secs(12))
     }
     fn claude_label(&self, l: &claude::Live) -> String {
-        if l.status == CStatus::Done { "Pronto".into() } else if !l.note.is_empty() { "Precisa de você".into() } else if l.status == CStatus::Working { claude::STAGES[l.stage.min(3)].into() } else { "Parado".into() }
+        if l.status == CStatus::Done { "Pronto".into() } else if !l.note.is_empty() { "Precisa de você".into() } else if l.working() { claude::STAGES[l.stage.min(3)].into() } else { "Parado".into() }
     }
 
     fn draw_perm(&mut self, ui: &mut egui::Ui, r: Rect, blink: bool, alpha: f32) {
@@ -2062,7 +2075,7 @@ impl KonApp {
             let pc = p.with_clip_rect(box_);
             for (i, (k, line)) in diff.iter().enumerate() {
                 let rr = Rect::from_min_size(pos2(box_.left(), box_.top() + 3.0 + i as f32 * 17.0), vec2(box_.width(), 17.0));
-                let (bg, fg) = if *k == '-' { (Color32::from_rgba_unmultiplied(239, 68, 68, 31), Color32::from_rgb(254, 202, 202)) } else { (Color32::from_rgba_unmultiplied(16, 185, 129, 31), Color32::from_rgb(167, 243, 208)) };
+                let (bg, fg) = if *k == '-' { (Color32::from_rgba_unmultiplied(239, 68, 68, 31), Color32::from_rgb(254, 202, 202)) } else if *k == ' ' { (Color32::TRANSPARENT, Color32::from_white_alpha(225)) } else { (Color32::from_rgba_unmultiplied(16, 185, 129, 31), Color32::from_rgb(167, 243, 208)) };
                 pc.rect_filled(rr, CornerRadius::ZERO, fade(bg, alpha));
                 pc.text(pos2(rr.left() + 8.0, rr.center().y), Align2::LEFT_CENTER, k.to_string(), FontId::monospace(11.0), fade(fg, alpha * 0.7));
                 let line = if self.settings.privacy { mask(line) } else { line.clone() };
@@ -2081,7 +2094,7 @@ impl KonApp {
             ss.sort_by(|a, b| b.at.cmp(&a.at));
             (g.live.clone(), ss, g.listening)
         };
-        let done = l.status == CStatus::Done; let running = l.status == CStatus::Working;
+        let done = l.status == CStatus::Done; let running = l.working();
         // topo: sessões ativas
         let mut sx = body.left();
         for s in sessions.iter().take(4) {
@@ -2399,7 +2412,7 @@ impl KonApp {
             let lc = fade(Color32::from_rgba_unmultiplied(125, 211, 252, if lrsp.hovered() { 255 } else { 204 }), alpha);
             pc.text(pos2(area.right() - 13.0, y + 8.0), Align2::RIGHT_CENTER, lt, FontId::proportional(10.5), lc);
             pc.text(pos2(area.right(), y + 8.0), Align2::RIGHT_CENTER, ic::EXTERNAL_LINK, icon_font(9.0), lc);
-            if lrsp.clicked() { let _ = quick::open_shell(link); }
+            if lrsp.clicked() { let _ = quick::open_web(link); }
             y += 16.0 + 4.0;
             let fr = Rect::from_min_size(pos2(area.left(), y), vec2(w, 32.0));
             pc.rect_filled(fr, CornerRadius::same(8), dim(15));
@@ -2925,6 +2938,7 @@ impl KonApp {
     }
 
     fn page_files(&mut self, ui: &mut egui::Ui, body: Rect, alpha: f32) {
+        { let c = ui.ctx().clone(); self.stash.check(move || c.request_repaint()); }
         let p = ui.painter().clone();
         let n = self.stash.list.len();
         let y0 = body.top() + 9.0;
@@ -3534,7 +3548,7 @@ impl KonApp {
                 right -= text_w(ui, &tm, 11.0) + 8.0;
                 if ev.link.is_some() { pc.text(pos2(right, rr.center().y), Align2::RIGHT_CENTER, ic::VIDEO, icon_font(11.0), fade(Color32::from_rgba_unmultiplied(216, 180, 254, 204), alpha * a2)); right -= 18.0; }
                 pc.text(pos2(rr.left() + 34.0, rr.center().y), Align2::LEFT_CENTER, ellipsize_w(ui, &ev.title, 12.5, right - rr.left() - 34.0), FontId::proportional(12.5), fade(Color32::from_white_alpha(230), alpha * a2));
-                if resp.clicked() { if let Some(l) = &ev.link { let _ = quick::open_shell(l); } }
+                if resp.clicked() { if let Some(l) = &ev.link { let _ = quick::open_web(l); } }
             }
         }
         let mut toggle_id = None; let mut remove_id = None;
@@ -3677,7 +3691,7 @@ impl KonApp {
         let l = self.claude.lock().unwrap().live.clone();
         let running = self.focus.running_until.is_some();
         let fst = if running { "Rodando" } else if self.focus.left <= 0.0 { "Concluído" } else if (self.focus.left - self.focus.total as f32).abs() < 0.5 { "Foco" } else { "Pausado" };
-        let busy = l.status == CStatus::Working || !l.note.is_empty();
+        let busy = l.working() || !l.note.is_empty();
         let ctext = if busy { format!("{} · {}", self.claude_label(&l), mmss(claude_elapsed(&l))) } else if l.status == CStatus::Done { "Claude terminou".into() } else { "Claude parado".into() };
         for (k, (y, icon, label, col)) in [(cy + 12.0, ic::TIMER, format!("{fst} · {}", mmss(self.focus.left)), if running { Color32::from_rgb(192, 132, 252) } else { theme::INK2 }), (cy + 44.0, ic::ASTERISK, ctext, if busy { Color32::from_rgb(251, 146, 60) } else { theme::INK2 })].into_iter().enumerate() {
             let rr = Rect::from_min_max(pos2(x - 8.0, y - 14.0), pos2(right + 4.0 - if k == 0 { 34.0 } else { 0.0 }, y + 14.0));

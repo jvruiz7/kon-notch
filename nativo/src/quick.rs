@@ -7,12 +7,8 @@ pub struct Quick { pub id: u64, pub kind: String, pub label: String, pub target:
 
 fn file() -> std::path::PathBuf { crate::platform::data_dir().join("quick.json") }
 
-pub fn load() -> Vec<Quick> { std::fs::read_to_string(file()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default() }
-pub fn save(list: &[Quick]) {
-    let p = file();
-    if let Some(d) = p.parent() { let _ = std::fs::create_dir_all(d); }
-    if let Ok(s) = serde_json::to_string_pretty(list) { let t = p.with_extension("tmp"); if std::fs::write(&t, s).is_ok() { let _ = std::fs::rename(&t, &p); } }
-}
+pub fn load() -> Vec<Quick> { crate::store::load(&file()).unwrap_or_default() }
+pub fn save(list: &[Quick]) { crate::store::save(&file(), &list, true); }
 
 /// Nome automático quando você não escreve um: nome do arquivo/pasta, domínio do site ou 1ª palavra do comando.
 pub fn auto_label(kind: &str, target: &str) -> String {
@@ -35,7 +31,11 @@ pub fn run(q: &Quick) -> Result<(), String> {
         "cmd" => {
             // comando escrito por você: abre numa janela própria do Prompt para você ver a saída
             let home = std::env::var_os("USERPROFILE").unwrap_or_default();
-            std::process::Command::new("cmd").args(["/c", "start", "Kon", "cmd", "/k", t]).current_dir(home).spawn().map(|_| ()).map_err(|e| e.to_string())
+            let mut c = std::process::Command::new("cmd");
+            // janela nova e o comando exatamente como você escreveu, com as aspas dele (/s tira só o par de fora)
+            #[cfg(windows)] { use std::os::windows::process::CommandExt; c.raw_arg(format!("/d /s /k \"{t}\"")).creation_flags(0x10); }
+            #[cfg(not(windows))] { c.args(["/k", t]); }
+            c.current_dir(home).spawn().map(|_| ()).map_err(|e| e.to_string())
         }
         _ => {
             if !std::path::Path::new(t.trim_matches('"')).exists() { return Err("Não encontrei esse caminho".into()); }
@@ -57,6 +57,11 @@ pub fn open_shell(target: &str) -> Result<(), String> {
     { std::process::Command::new("xdg-open").arg(target).spawn().map(|_| ()).map_err(|e| e.to_string()) }
 }
 
+/// Abre um endereço da web. Só http e https: um link vindo de fora nunca abre um programa.
+pub fn open_web(url: &str) -> Result<(), String> {
+    if url.starts_with("https://") || url.starts_with("http://") { open_shell(url) } else { Err("Link inválido".into()) }
+}
+
 pub fn pick(folder: bool) -> Option<String> {
     #[cfg(windows)]
     {
@@ -71,6 +76,14 @@ pub fn pick(folder: bool) -> Option<String> {
 #[cfg(test)]
 mod t {
     use super::auto_label as a;
+    #[cfg(windows)]
+    #[test] fn comando_com_espacos_e_aspas() {
+        let d = std::env::temp_dir().join("kon teste cmd"); let _ = std::fs::create_dir_all(&d); let f = d.join("ok.txt"); let _ = std::fs::remove_file(&f);
+        super::run(&super::Quick { id: 1, kind: "cmd".into(), label: String::new(), target: format!("echo feito> \"{}\" && exit", f.display()) }).unwrap();
+        for _ in 0..50 { if f.exists() { break; } std::thread::sleep(std::time::Duration::from_millis(100)); }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(std::fs::read_to_string(&f).unwrap_or_default().contains("feito"));
+    }
     #[test] fn nomes() {
         assert_eq!(a("site", "https://www.sinapi.caixa.gov.br/x"), "sinapi.caixa.gov.br");
         assert_eq!(a("app", "C:\\Program Files\\Revit\\Revit.exe"), "Revit");

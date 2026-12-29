@@ -19,7 +19,8 @@ pub fn parse_num(s: &str) -> Option<f64> {
 }
 fn is_thousands(s: &str) -> bool {
     let parts: Vec<&str> = s.split('.').collect();
-    parts.len() > 1 && (1..=3).contains(&parts[0].len()) && parts[0].chars().all(|c| c.is_ascii_digit()) && parts[1..].iter().all(|p| p.len() == 3 && p.chars().all(|c| c.is_ascii_digit()))
+    // "0.125" é decimal (ninguém escreve milhar começando com zero)
+    parts.len() > 1 && (1..=3).contains(&parts[0].len()) && !parts[0].starts_with('0') && parts[0].chars().all(|c| c.is_ascii_digit()) && parts[1..].iter().all(|p| p.len() == 3 && p.chars().all(|c| c.is_ascii_digit()))
 }
 
 /// "12 + 10% =" → 13,2. Só aceita números e + - × x ÷ / % ( ).
@@ -264,6 +265,7 @@ mod tests {
         assert_eq!(calc("12 × 3,5 =").map(|v| fmt_br(v, 4)), Some("42".into()));
         assert_eq!(calc("1.000 / 3 =").map(|v| fmt_br(v, 4)), Some("333,3333".into()));
         assert_eq!(calc("(2+3)*4="), Some(20.0)); assert_eq!(calc("2^3^2="), Some(512.0)); assert_eq!(calc("-2^2="), Some(-4.0)); assert_eq!(calc("3,14*0,15^2=").map(|v| fmt_br(v, 4)), Some("0,0707".into()));
+        assert_eq!(calc("0.125*8="), Some(1.0)); assert_eq!(calc("1.250*2="), Some(2500.0)); assert_eq!(calc("0.850+1="), Some(1.85));
         assert!(is_math("2+2=") && !is_math("2+2") && !is_math("22="));
     }
     #[test]

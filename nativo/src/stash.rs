@@ -8,22 +8,26 @@ use std::path::Path;
 pub struct Item { pub id: u64, pub name: String, pub path: String, pub size: u64, pub ext: String, pub added_at: i64, #[serde(skip)] pub missing: bool }
 
 #[derive(Default)]
-pub struct Stash { pub list: Vec<Item> }
+pub struct Stash { pub list: Vec<Item>, checked: Option<std::time::Instant>, found: std::sync::Arc<std::sync::Mutex<Option<Vec<(u64, bool)>>>> }
 
 fn file() -> std::path::PathBuf { crate::platform::data_dir().join("stash.json") }
 
 impl Stash {
     pub fn load() -> Self {
-        let mut list: Vec<Item> = std::fs::read_to_string(file()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-        for it in &mut list { it.missing = !Path::new(&it.path).exists(); }
-        Stash { list }
+        Stash { list: crate::store::load(&file()).unwrap_or_default(), ..Default::default() }
     }
     fn save(&self) {
-        let p = file();
-        if let Some(d) = p.parent() { let _ = std::fs::create_dir_all(d); }
-        if let Ok(s) = serde_json::to_string_pretty(&self.list) { let t = p.with_extension("tmp"); if std::fs::write(&t, s).is_ok() { let _ = std::fs::rename(&t, &p); } }
+        crate::store::save(&file(), &self.list, true);
     }
-    pub fn refresh_missing(&mut self) { for it in &mut self.list { it.missing = !Path::new(&it.path).exists(); } }
+    /// Confere (numa thread, no máximo a cada 15 s) quais arquivos ainda existem. Um servidor ou pendrive desligado
+    /// demora dezenas de segundos para responder e congelaria a ilha se fosse consultado aqui.
+    pub fn check(&mut self, repaint: impl Fn() + Send + 'static) {
+        if let Some(r) = self.found.lock().unwrap().take() { for (id, miss) in r { if let Some(it) = self.list.iter_mut().find(|i| i.id == id) { it.missing = miss; } } }
+        if self.list.is_empty() || self.checked.map_or(false, |t| t.elapsed().as_secs() < 15) { return; }
+        self.checked = Some(std::time::Instant::now());
+        let (list, out) = (self.list.iter().map(|i| (i.id, i.path.clone())).collect::<Vec<_>>(), self.found.clone());
+        std::thread::spawn(move || { let r = list.into_iter().map(|(id, p)| (id, !Path::new(&p).exists())).collect(); *out.lock().unwrap() = Some(r); repaint(); });
+    }
     pub fn add(&mut self, paths: &[std::path::PathBuf]) -> usize {
         let mut n = 0;
         for p in paths {

@@ -91,7 +91,8 @@ mod imp {
                 let _ = std::fs::remove_file(&old);
                 let _ = std::fs::rename(&dest, &old);
             }
-            std::fs::copy(&me, &dest).map_err(|e| e.to_string())?;
+            // não copiou (antivírus, disco cheio): a versão que já estava instalada volta para o lugar
+            if let Err(e) = std::fs::copy(&me, &dest) { let old = dest.with_extension("old.exe"); if old.exists() { let _ = std::fs::remove_file(&dest); let _ = std::fs::rename(&old, &dest); } return Err(e.to_string()); }
             Ok(())
         })();
         if let Err(e) = res {
@@ -109,6 +110,7 @@ mod imp {
     pub fn uninstall() {
         if !message("Desinstalar o Kon deste computador?\n\nSeus ajustes ficam guardados caso você instale de novo.", true) { return; }
         crate::platform::set_autostart(false);
+        let _ = crate::claude::uninstall_hooks_if_any();
         let _ = std::fs::remove_file(shortcut());
         unsafe { let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(UNINSTALL_KEY)); }
         let path = installed_exe().display().to_string().replace('\'', "''");
