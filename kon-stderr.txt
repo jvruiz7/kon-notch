@@ -1,0 +1,39 @@
+view=Compact/home
+view=Panel/home
+view=Compact/home
+view=Panel/home
+view=Compact/home
+view=Ask/home
+keys: focus=true lost=false enter=false
+view=Compact/home
+view=Ask/home
+keys: focus=true lost=false enter=false
+view=Compact/home
+view=TextAct/home
+view=Panel/home
+view=Compact/home
+view=Ocr/home
+view=Compact/home
+view=Panel/home
+view=Compact/home
+view=Panel/home
+view=Compact/home
+view=Ask/home
+keys: focus=true lost=false enter=false
+keys: focus=true lost=false enter=true
+keys: focus=true lost=false enter=false
+view=Compact/home
+view=Remind/home
+view=Compact/home
+view=Panel/home
+settings=open
+view=Compact/home
+view=Panel/clip
+view=Compact/clip
+view=Panel/clip
+view=Compact/clip
+view=Panel/clip
+view=Compact/clip
+tray=4
+view=Compact/home
+view=Panel/home
