@@ -13,7 +13,7 @@ jobs:
     steps:
       - name: Baixa pelo Chrome com a protecao em tempo real ligada
         shell: pwsh
-        env: { GH_TOKEN: "${{ github.token }}", RUN: "" }
+        env: { GH_TOKEN: "${{ github.token }}", RUN: "52579605330" }
         run: |
           $ErrorActionPreference = 'Continue'
           Set-Service WinDefend -StartupType Automatic -ErrorAction SilentlyContinue; Start-Service WinDefend -ErrorAction SilentlyContinue
@@ -28,26 +28,40 @@ jobs:
           Add-MpPreference -ExclusionPath C:\site
           New-Item -ItemType Directory -Force C:\site, C:\baixados | Out-Null
           $e = 'X5O!P%@AP[4\PZX54(P^)7CC)7}' + '$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*'
-          [IO.File]::WriteAllText('C:\site\eicar.exe', $e)
+          Start-Sleep 3; [IO.File]::WriteAllText('C:\site\eicar.exe', $e)
           foreach ($v in '2.2.0','2.1.1') { gh release download "nativo-v$v" -R $env:GITHUB_REPOSITORY -p '*.exe' -D "C:\site\t"; Move-Item C:\site\t\KonSetup.exe "C:\site\KonSetup-$v.exe"; Move-Item C:\site\t\Kon.exe "C:\site\Kon-$v.exe" }
           $l = @('eicar','KonSetup-2.2.0','Kon-2.2.0','KonSetup-2.1.1')
           if ($env:RUN) { gh run download $env:RUN -R $env:GITHUB_REPOSITORY -n kon-revisao -D C:\site\r; Copy-Item (Get-ChildItem C:\site\r -Recurse KonSetup.exe).FullName C:\site\KonSetup-novo.exe; Copy-Item (Get-ChildItem C:\site\r -Recurse kon.exe).FullName C:\site\Kon-novo.exe; $l += 'KonSetup-novo','Kon-novo' }
           Get-FileHash C:\site\*.exe | Format-Table Hash, Path -AutoSize | Out-String -Width 200
-          Start-Process python -ArgumentList '-m','http.server','8099','--directory','C:\site' -WindowStyle Hidden; Start-Sleep 3
-          curl.exe -sI http://baixar.kon-teste.example:8099/KonSetup-2.2.0.exe
-          $pf = 'C:\perfil\Default'; New-Item -ItemType Directory -Force $pf | Out-Null
-          '{"download":{"default_directory":"C:\\baixados","prompt_for_download":false},"safebrowsing":{"enabled":false}}' | Set-Content "$pf\Preferences"
-          $chrome = "$env:ProgramFiles\Google\Chrome\Application\chrome.exe"
+          Add-Type -TypeDefinition @"
+          using System; using System.Runtime.InteropServices;
+          [ComImport, Guid("73DB1241-1E85-4581-8E4F-A81E1D0F8C57"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+          public interface IAE {
+            [PreserveSig] int SetClientTitle([MarshalAs(UnmanagedType.LPWStr)] string t);
+            [PreserveSig] int SetClientGuid(ref Guid g);
+            [PreserveSig] int SetLocalPath([MarshalAs(UnmanagedType.LPWStr)] string p);
+            [PreserveSig] int SetFileName([MarshalAs(UnmanagedType.LPWStr)] string n);
+            [PreserveSig] int SetSource([MarshalAs(UnmanagedType.LPWStr)] string s);
+            [PreserveSig] int SetReferrer([MarshalAs(UnmanagedType.LPWStr)] string r);
+            [PreserveSig] int CheckPolicy();
+            [PreserveSig] int Prompt(IntPtr h, int p, out int a);
+            [PreserveSig] int Save();
+          }
+          [ComImport, Guid("4125DD96-E03A-4103-8F70-E0597D803B9C")] public class AttachmentServices {}
+          public static class Baixado {
+            public static string Salvar(string path, string url) {
+              string r = ""; var th = new System.Threading.Thread(() => { try { var o = (IAE)new AttachmentServices(); var g = new Guid("2676A9A2-D919-4FEE-9187-152100393AB2");
+                o.SetClientGuid(ref g); o.SetLocalPath(path); o.SetSource(url); int h = o.Save(); r = "0x" + h.ToString("X8"); } catch (Exception e) { r = e.Message; } });
+              th.SetApartmentState(System.Threading.ApartmentState.STA); th.Start(); th.Join(); return r; }
+          }
+          "@
           foreach ($f in $l) {
-            $t0 = Get-Date
-            Start-Process $chrome -ArgumentList '--user-data-dir=C:\perfil','--no-first-run','--no-default-browser-check','--no-sandbox','--disable-features=HttpsUpgrades,HttpsFirstBalancedModeAutoEnable,InsecureDownloadWarnings','--unsafely-treat-insecure-origin-as-secure=http://baixar.kon-teste.example:8099',"http://baixar.kon-teste.example:8099/$f.exe"
-            Start-Sleep 25
-            $a = Get-ChildItem C:\baixados | ForEach-Object { "$($_.Name) ($($_.Length))" }
-            $zona = Get-Content "C:\baixados\$f.exe" -Stream Zone.Identifier -ErrorAction SilentlyContinue | Out-String
-            if ($f -eq 'KonSetup-2.2.0') { Get-Process chrome -ErrorAction SilentlyContinue | Select-Object Id, MainWindowTitle | Out-String | Write-Host; Get-ChildItem "$env:USERPROFILE\Downloads" | Out-String | Write-Host }
-            Write-Host "RESULTADO $f -> $(if (Test-Path "C:\baixados\$f.exe") {'BAIXOU'} else {'NAO FICOU'}) | pasta: $($a -join ', ') | marca de internet: $($zona -match 'ZoneId=3')"
-            Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Windows Defender/Operational'; StartTime=$t0; Id=1006,1015,1116,1117} -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  DEFENDER $($_.Id): $(($_.Message -split "`n" | Select-String 'Name:|Path:|Detection Source|Detection Type|Action:') -join ' | ')" }
-            Get-Process chrome -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
+            $t0 = Get-Date; $d = "C:\baixados\$f.exe"
+            # como o navegador: grava com outro nome e so entao passa pela verificacao do Windows
+            Copy-Item "C:\site\$f.exe" $d; $h = [Baixado]::Salvar($d, 'https://claude.ai/'); Start-Sleep 12
+            $zona = Get-Content $d -Stream Zone.Identifier -ErrorAction SilentlyContinue | Out-String
+            Write-Host "RESULTADO $f -> $(if (Test-Path $d) {'FICOU'} else {'REMOVIDO'}) | verificacao: $h | marca de internet: $($zona -match 'ZoneId=3')"
+            Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Windows Defender/Operational'; StartTime=$t0; Id=1006,1015,1116,1117} -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  DEFENDER $($_.Id): $((($_.Message -split "`n" | Select-String 'Name:|Path:|Detection Source|Detection Type|Action:') -join ' | ') -replace '\s+',' ')" }
           }
           # instala de verdade o que baixou, com a protecao ligada
           foreach ($f in $l | Where-Object { $_ -like 'KonSetup*' }) {
