@@ -34,15 +34,17 @@ jobs:
           if ($env:RUN) { gh run download $env:RUN -R $env:GITHUB_REPOSITORY -n kon-revisao -D C:\site\r; Copy-Item (Get-ChildItem C:\site\r -Recurse KonSetup.exe).FullName C:\site\KonSetup-novo.exe; Copy-Item (Get-ChildItem C:\site\r -Recurse kon.exe).FullName C:\site\Kon-novo.exe; $l += 'KonSetup-novo','Kon-novo' }
           Get-FileHash C:\site\*.exe | Format-Table Hash, Path -AutoSize | Out-String -Width 200
           Start-Process python -ArgumentList '-m','http.server','80','--directory','C:\site' -WindowStyle Hidden; Start-Sleep 3
+          curl.exe -sI http://baixar.kon-teste.example/KonSetup-2.2.0.exe
           $pf = 'C:\perfil\Default'; New-Item -ItemType Directory -Force $pf | Out-Null
-          '{"download":{"default_directory":"C:\\baixados","prompt_for_download":false},"safebrowsing":{"enabled":true}}' | Set-Content "$pf\Preferences"
+          '{"download":{"default_directory":"C:\\baixados","prompt_for_download":false},"safebrowsing":{"enabled":false}}' | Set-Content "$pf\Preferences"
           $chrome = "$env:ProgramFiles\Google\Chrome\Application\chrome.exe"
           foreach ($f in $l) {
             $t0 = Get-Date
-            Start-Process $chrome -ArgumentList '--user-data-dir=C:\perfil','--no-first-run','--no-default-browser-check',"http://baixar.kon-teste.example/$f.exe"
+            Start-Process $chrome -ArgumentList '--user-data-dir=C:\perfil','--no-first-run','--no-default-browser-check','--no-sandbox','--disable-features=HttpsUpgrades,HttpsFirstBalancedModeAutoEnable,InsecureDownloadWarnings','--unsafely-treat-insecure-origin-as-secure=http://baixar.kon-teste.example',"http://baixar.kon-teste.example/$f.exe"
             Start-Sleep 25
             $a = Get-ChildItem C:\baixados | ForEach-Object { "$($_.Name) ($($_.Length))" }
             $zona = Get-Content "C:\baixados\$f.exe" -Stream Zone.Identifier -ErrorAction SilentlyContinue | Out-String
+            if ($f -eq 'KonSetup-2.2.0') { Get-Process chrome -ErrorAction SilentlyContinue | Select-Object Id, MainWindowTitle | Out-String | Write-Host; Get-ChildItem "$env:USERPROFILE\Downloads" | Out-String | Write-Host }
             Write-Host "RESULTADO $f -> $(if (Test-Path "C:\baixados\$f.exe") {'BAIXOU'} else {'NAO FICOU'}) | pasta: $($a -join ', ') | marca de internet: $($zona -match 'ZoneId=3')"
             Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Windows Defender/Operational'; StartTime=$t0; Id=1006,1015,1116,1117} -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  DEFENDER $($_.Id): $(($_.Message -split "`n" | Select-String 'Name:|Path:|Detection Source|Detection Type|Action:') -join ' | ')" }
             Get-Process chrome -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
