@@ -60,10 +60,16 @@ jobs:
           New-Item -ItemType Directory -Force uso | Out-Null
           Copy-Item target\release\kon.exe uso\; Copy-Item mesa\x\x64\*.dll uso\
           pip install --quiet pillow psutil
+          $env:PYTHONIOENCODING = 'utf-8'
           python tests_ui\windows.py uso\kon.exe fotos
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with: { name: fotos-windows, path: nativo/fotos, if-no-files-found: ignore }
+      - name: Guarda as fotos do teste (ramo temporário, só em revisão)
+        if: always() && startsWith(github.ref, 'refs/heads/revisao-')
+        shell: bash
+        run: |
+          [ -d fotos ] || exit 0
+          cd fotos && git init -q && git checkout -qb fotos-ci && git add -A
+          git -c user.name=kon-ci -c user.email=ci@users.noreply.github.com commit -qm fotos
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" fotos-ci
       - name: Monta o instalador (KonSetup.exe)
         shell: pwsh
         run: |

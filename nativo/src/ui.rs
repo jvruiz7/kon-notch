@@ -351,6 +351,16 @@ impl eframe::App for KonApp {
             }
         }
         if let Some(t) = &self._tray { for a in t.poll() { match a { tray::Action::Open => { self.view = if self.view == View::Panel { View::Compact } else { View::Panel }; self.leave_since = Some(Instant::now() + Duration::from_secs(4)); } tray::Action::Settings => self.open_settings(0), tray::Action::Ocr => self.start_ocr(ctx), tray::Action::Update => self.check_update(true), tray::Action::Quit => { self.quit = true; } } } }
+        // atalhos antes de decidir se a ilha se esconde: com um programa em tela cheia, ela sumia no mesmo quadro em que abria
+        while let Ok(h) = self.hot.try_recv() {
+            match h {
+                Hot::Ask => self.open_ask(),
+                Hot::Panel => { self.view = if self.view == View::Panel { View::Compact } else { View::Panel }; self.leave_since = Some(Instant::now() + Duration::from_secs(4)); }
+                Hot::Clip => { self.page = Page::Clip; self.view = View::Panel; self.leave_since = Some(Instant::now() + Duration::from_secs(4)); }
+                Hot::Text => self.grab_selection(ctx),
+                Hot::Ocr => self.start_ocr(ctx),
+            }
+        }
         self.ocr_overlay(ctx);
         if self.quit { self.focus_dnd(false); ctx.send_viewport_cmd(egui::ViewportCommand::Close); return; }
         if let Some(path) = self.drag_req.take() {
@@ -489,15 +499,6 @@ impl eframe::App for KonApp {
         if self.view == View::Sheet && ctx.input(|i| i.key_pressed(egui::Key::Escape)) { self.view = View::Panel; }
         if self.floating() && ctx.input(|i| i.key_pressed(egui::Key::Escape)) { self.view = View::Compact; }
         self.translate_tick(ctx);
-        while let Ok(h) = self.hot.try_recv() {
-            match h {
-                Hot::Ask => self.open_ask(),
-                Hot::Panel => { self.view = if self.view == View::Panel { View::Compact } else { View::Panel }; self.leave_since = Some(Instant::now() + Duration::from_secs(4)); }
-                Hot::Clip => { self.page = Page::Clip; self.view = View::Panel; self.leave_since = Some(Instant::now() + Duration::from_secs(4)); }
-                Hot::Text => self.grab_selection(ctx),
-                Hot::Ocr => self.start_ocr(ctx),
-            }
-        }
         // terminou de responder: soma os tokens do chat do Kon e guarda o modelo que funcionou
         {
             let mut g = self.ask.lock().unwrap();
@@ -559,6 +560,7 @@ impl eframe::App for KonApp {
         }); }
         self.settings_window(ctx);
         hand_cursor(ctx);
+        IN_USE.store(self.view != View::Compact || self.win_open || self.ocr_shot.is_some(), Ordering::Relaxed);
 
         // ── quando redesenhar de novo (a janela é transparente: cada quadro custa) ──
         if animating {
@@ -2198,7 +2200,7 @@ impl KonApp {
         let c1 = Rect::from_min_size(area.min, vec2(w1, area.height()));
         let c3 = Rect::from_min_max(pos2(area.right() - w3, area.top()), area.max);
         let c2 = Rect::from_min_max(pos2(c1.right() + gap, area.top()), pos2(c3.left() - gap, area.bottom()));
-        let pc = p.with_clip_rect(body.expand(16.0));
+        let pc = p.with_clip_rect(island_of(body));
         for k in 0..14 { pc.circle_filled(pos2(area.left() + 40.0, area.top() + 10.0), 90.0 - k as f32 * 6.0, fade(Color32::from_rgba_unmultiplied(180, 83, 9, 4), alpha)); }
         let ucard = |r: Rect| { p.rect_filled(r, CornerRadius::same(14), fade(Color32::from_white_alpha(13), alpha)); p.rect_stroke(r, CornerRadius::same(14), Stroke::new(1.0_f32, fade(Color32::from_white_alpha(25), alpha)), egui::StrokeKind::Inside); };
         let dim = |a: u8| fade(Color32::from_white_alpha(a), alpha);
@@ -3145,7 +3147,7 @@ impl KonApp {
     fn page_water(&mut self, ui: &mut egui::Ui, body: Rect, alpha: f32) {
         let p = ui.painter().clone();
         let w = self.water();
-        let pc = p.with_clip_rect(body.expand(16.0));
+        let pc = p.with_clip_rect(island_of(body));
         for k in 0..16 { pc.circle_filled(pos2(body.left() + 30.0, body.top() + 30.0), 110.0 - k as f32 * 6.5, fade(Color32::from_rgba_unmultiplied(14, 165, 233, 3), alpha)); }
         let x = body.left() + 12.0;
         let top = body.center().y - 72.0;
@@ -4134,6 +4136,8 @@ fn soft_glow(p: &egui::Painter, c: Pos2, rx: f32, ry: f32, col: Color32) {
     }
 }
 static HIDE_FULL: AtomicBool = AtomicBool::new(true);
+/// Há algo aberto (painel, Perguntar, Ajustes...): a janela não pode ficar escondida.
+static IN_USE: AtomicBool = AtomicBool::new(false);
 static NEXT_REM: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(i64::MAX);
 
 /// Vigia (numa thread) tela cheia, janela maximizada e o volume do Windows. É também quem traz a ilha de volta:
@@ -4146,7 +4150,7 @@ fn start_fg_watch(ctx: egui::Context, cl: claude::Shared) -> Arc<Mutex<(bool, bo
         let vol = crate::platform::master_volume();
         let changed = { let mut g = s2.lock().unwrap(); let c = *g != (full, max, vol); *g = (full, max, vol); c };
         if !crate::platform::is_visible() {
-            let urgent = !cl.lock().unwrap().perms.is_empty() || NEXT_REM.load(Ordering::Relaxed) <= chrono::Utc::now().timestamp_millis();
+            let urgent = !cl.lock().unwrap().perms.is_empty() || IN_USE.load(Ordering::Relaxed) || NEXT_REM.load(Ordering::Relaxed) <= chrono::Utc::now().timestamp_millis();
             if !full || !HIDE_FULL.load(Ordering::Relaxed) || urgent { crate::platform::show_async(); ctx.request_repaint(); }
         }
         if changed { ctx.request_repaint(); }

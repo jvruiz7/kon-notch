@@ -11,7 +11,8 @@ exe, out = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2]); os.makedi
 fails, notes = [], []
 def ok(c, msg): print(("ok   " if c else "FALHA ") + msg, flush=True); (None if c else fails.append(msg)); return c
 SW, SH = u.GetSystemMetrics(0), u.GetSystemMetrics(1)
-def shot(n): ImageGrab.grab().save(os.path.join(out, n + ".png"))
+def grab(): return ImageGrab.grab(include_layered_windows=True)
+def shot(n): grab().save(os.path.join(out, n + ".png"))
 def win(t): return u.FindWindowW(None, t)
 def vis(h): return bool(h and u.IsWindowVisible(h))
 def rect(h): r = W.RECT(); u.GetWindowRect(h, ctypes.byref(r)); return r.left, r.top, r.right, r.bottom
@@ -53,7 +54,7 @@ if not ok(wait(lambda: vis(win(K)) and "view=" in open(log, errors="replace").re
     e = os.path.join(kd, "erro.log"); print(open(e, errors="replace").read() if os.path.exists(e) else "sem erro.log"); shot("falha_inicial"); sys.exit(1)
 time.sleep(4); shot("01_fechada")
 l, t, r, b = rect(win(K)); ok(abs((l + r) / 2 - SW / 2) <= 2 and t == 0, f"centralizada no topo ({l},{t},{r},{b})")
-px = ImageGrab.grab().getpixel((SW // 2 - 60, 12)); ok(px[0] > px[2] * .8 and max(px) > 24, f"Vidro usa o papel de parede (cor {px})")
+px = grab().getpixel((SW // 2 - 60, 12)); ok(max(px) < 130 and px[0] > px[1] and max(px) > 24, f"Vidro: papel de parede escurecido atrás da ilha (cor {px})")
 c = psutil.Process(p.pid); c.cpu_percent(); time.sleep(8); cpu = c.cpu_percent(); mem = c.memory_info().rss / 1e6
 print(f"parado: CPU {cpu:.1f}% de um núcleo, {mem:.0f} MB")
 # passar o mouse abre; sair fecha
@@ -82,7 +83,7 @@ sel = open(log, errors="replace").read(); key(CTRL, ALT, 0x45); time.sleep(.4); 
 key(CTRL, ALT, 0x54); ok(wait(lambda: vis(win("Kon OCR")), 6), "Ctrl+Alt+T abre o recorte"); time.sleep(1.2); ok(rect(win("Kon OCR"))[2:] == (SW, SH), "o recorte cobre a tela inteira")
 move(80, 300); btn(1)
 for i in range(12): move(80 + i * 60, 300 + i * 10)
-time.sleep(.4); shot("05_recorte"); g = ImageGrab.grab(); btn(0)
+time.sleep(.4); shot("05_recorte"); g = grab(); btn(0)
 ok(wait(lambda: last().startswith("view=Ocr"), 8), "soltar o mouse lê o texto"); time.sleep(3); shot("06_ocr"); ok(not vis(win("Kon OCR")), "o recorte fecha"); key(ESC); time.sleep(.6)
 # tela cheia: some e VOLTA
 f = app("cheia"); wait(lambda: rect(win("Teste"))[2] >= SW, 8); time.sleep(.6); click(SW // 2, SH // 2)
@@ -106,7 +107,7 @@ def cb(h, _):
 u.EnumWindows(EP(cb), 0); move(SW // 2, SH - 200); time.sleep(1)
 if ok(bool(tray), "o ícone perto do relógio existe"):
     u.PostMessageW(tray[0], 6002, 0, 0x0202); ok(wait(lambda: last().startswith("view=Panel"), 4), "clique no ícone abre o painel"); time.sleep(5)
-    u.PostMessageW(tray[0], 6002, 0, 0x0205); time.sleep(1); shot("11_menu"); key(UP); key(ENTER); ok(wait(lambda: p.poll() is not None, 6), "\"Sair do Kon\" sai de verdade")
+    u.PostMessageW(tray[0], 6002, 0, 0x0205); time.sleep(1); shot("11_menu"); mh = u.FindWindowW("#32768", None); mr = rect(mh) if mh else (0, 0, 0, 0); ok(bool(mh), "clique direito abre o menu"); click((mr[0] + mr[2]) // 2, mr[3] - 14); ok(wait(lambda: p.poll() is not None, 6), "\"Sair do Kon\" sai de verdade")
 if p.poll() is None: p.kill()
 # acabamento Preto
 s = json.load(open(os.path.join(kd, "settings.json"), encoding="utf8")); s["finish"] = "preto"; json.dump(s, open(os.path.join(kd, "settings.json"), "w")); p = start(); wait(lambda: vis(win(K)), 15); time.sleep(2); move(SW // 2, 10); time.sleep(1.8); shot("12_preto"); p.kill(); a.kill()
