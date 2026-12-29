@@ -80,6 +80,25 @@ jobs:
           & $mk "-DVERSION=$v" installer\kon.nsi
           if ($LASTEXITCODE -ne 0) { exit 1 }
           Write-Host "Instalador: $([math]::Round((Get-Item installer\KonSetup.exe).Length / 1KB)) KB"
+      - name: Instala e desinstala (sem deixar rastro no Claude Code)
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\KonNativo'; $cfg = Join-Path $env:USERPROFILE '.claude\settings.json'; $dados = Join-Path $env:APPDATA 'KonNativo'
+          New-Item -ItemType Directory -Force (Split-Path $cfg), $dados | Out-Null
+          Set-Content (Join-Path $dados 'tasks.json') '[]'
+          Set-Content $cfg '{"model":"x","hooks":{"Stop":[{"hooks":[{"type":"command","command":"meu"},{"type":"http","url":"http://127.0.0.1:47321/claude","timeout":2}]}]}}'
+          Start-Process installer\KonSetup.exe -ArgumentList '/S' -Wait
+          if (-not (Test-Path "$dir\Kon.exe")) { Write-Host '::error::o instalador não instalou'; exit 1 }
+          # instalar por cima, com o Kon já instalado
+          Start-Process installer\KonSetup.exe -ArgumentList '/S' -Wait
+          if (-not (Test-Path "$dir\Kon.exe")) { Write-Host '::error::instalar por cima falhou'; exit 1 }
+          Start-Process "$dir\Desinstalar.exe" -ArgumentList "/S _?=$dir" -Wait
+          $t = Get-Content $cfg -Raw
+          if ($t -match '47321') { Write-Host "::error::sobrou aviso do Kon no Claude Code: $t"; exit 1 }
+          if ($t -notmatch 'meu') { Write-Host "::error::a desinstalação apagou um hook que não é do Kon: $t"; exit 1 }
+          if (Test-Path "$dir\Kon.exe") { Write-Host '::error::a desinstalação deixou o Kon.exe'; exit 1 }
+          if (-not (Test-Path (Join-Path $dados 'tasks.json'))) { Write-Host '::error::a desinstalação apagou os dados sem perguntar'; exit 1 }
+          Write-Host 'instala, reinstala e desinstala: certo'
       - name: Publica a versão (o Kon instalado se atualiza sozinho)
         if: github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publicar]')
         shell: pwsh

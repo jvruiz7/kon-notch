@@ -120,7 +120,9 @@ pub fn cover_fallback(st: &Shared, title: &str, artist: &str, repaint: impl Fn()
         let hit = res.iter().find(|x| norm(&x["trackName"]).contains(&tl) || (!al.is_empty() && norm(&x["artistName"]).contains(&al))).or(res.first()).cloned();
         let url = hit.and_then(|h| h["artworkUrl100"].as_str().map(|u| u.replace("100x100bb.", "600x600bb.")));
         let bytes = url.and_then(|u| ureq::get(&u).timeout(std::time::Duration::from_secs(8)).call().ok()).and_then(|r| { let mut v = vec![]; std::io::Read::read_to_end(&mut r.into_reader().take(6_000_000), &mut v).ok().map(|_| v) });
-        st.lock().unwrap().covers.insert(key, bytes.map(Arc::new));
+        // só as últimas capas ficam na memória
+        let mut g = st.lock().unwrap(); if g.covers.len() > 24 { g.covers.clear(); }
+        g.covers.insert(key, bytes.map(Arc::new)); drop(g);
         repaint();
     });
     None

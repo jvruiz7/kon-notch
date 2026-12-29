@@ -17,14 +17,8 @@ pub type Shared = Arc<Mutex<State>>;
 
 fn path() -> std::path::PathBuf { crate::platform::data_dir().join("clipboard.json") }
 
-fn save(list: &[Clip]) {
-    let p = path();
-    if let Some(d) = p.parent() { let _ = std::fs::create_dir_all(d); }
-    if let Ok(s) = serde_json::to_string(list) {
-        let tmp = p.with_extension("tmp");
-        if std::fs::write(&tmp, s).is_ok() { let _ = std::fs::rename(&tmp, &p); }
-    }
-}
+// sem cópia .bak: o que você apaga daqui não pode continuar guardado em outro arquivo
+fn save(list: &[Clip]) { crate::store::save(&path(), &list, false); }
 
 fn luhn(d: &str) -> bool {
     d.bytes().rev().enumerate().map(|(i, b)| { let n = (b - b'0') as u32; if i % 2 == 1 { let x = n * 2; if x > 9 { x - 9 } else { x } } else { n } }).sum::<u32>() % 10 == 0

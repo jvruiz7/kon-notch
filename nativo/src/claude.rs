@@ -15,6 +15,7 @@ pub const PORT: u16 = 47321;
 const URL: &str = "http://127.0.0.1:47321/claude";
 const EVENTS: [&str; 7] = ["UserPromptSubmit", "PreToolUse", "PermissionRequest", "Stop", "Notification", "SessionStart", "SessionEnd"];
 const HOLD: Duration = Duration::from_secs(45);
+const STALE: Duration = Duration::from_secs(600);
 pub const STAGES: [&str; 4] = ["Lendo", "Editando", "Testando", "Pronto"];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -24,9 +25,15 @@ pub enum Status { Idle, Working, Done }
 pub struct Live {
     pub status: Status, pub title: String, pub file: String, pub removed: String, pub added: String,
     pub plus: usize, pub minus: usize, pub stage: usize, pub started: Option<Instant>, pub done_at: Option<Instant>, pub note: String,
+    /// sessão dona deste andamento e quando ela deu sinal pela última vez
+    pub session: String, pub at: Option<Instant>,
+}
+impl Live {
+    /// Trabalhando de verdade. Interromper com Esc não avisa o Kon: sem nenhum sinal por 10 min, ele para de girar.
+    pub fn working(&self) -> bool { self.status == Status::Working && self.at.map_or(true, |t| t.elapsed() < STALE) }
 }
 impl Default for Live {
-    fn default() -> Self { Live { status: Status::Idle, title: String::new(), file: String::new(), removed: String::new(), added: String::new(), plus: 0, minus: 0, stage: 0, started: None, done_at: None, note: String::new() } }
+    fn default() -> Self { Live { status: Status::Idle, title: String::new(), file: String::new(), removed: String::new(), added: String::new(), plus: 0, minus: 0, stage: 0, started: None, done_at: None, note: String::new(), session: String::new(), at: None } }
 }
 
 #[derive(Clone, Debug)]
@@ -119,7 +126,12 @@ fn perm_output(d: Option<&str>, ev: &Value) -> Value {
         Some("allow") => json!({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {"behavior": "allow"}}}),
         Some("always") => {
             let sugg = ev["permission_suggestions"].as_array().filter(|a| !a.is_empty()).map(|a| Value::Array(a.clone()))
-                .unwrap_or_else(|| json!([{"type": "addRules", "rules": [{"toolName": ev["tool_name"]}], "behavior": "allow", "destination": "localSettings"}]));
+                .unwrap_or_else(|| {
+                // sem sugestão do Claude Code: libera só este comando, nunca o terminal inteiro
+                let mut rule = json!({"toolName": ev["tool_name"]});
+                if let Some(c) = ev["tool_input"]["command"].as_str() { rule["ruleContent"] = json!(c); }
+                json!([{"type": "addRules", "rules": [rule], "behavior": "allow", "destination": "localSettings"}])
+            });
             json!({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {"behavior": "allow", "updatedPermissions": sugg}}})
         }
         Some("deny") => json!({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {"behavior": "deny", "message": "Negado pelo usuário no Kon."}}}),
@@ -157,6 +169,9 @@ fn on_event(g: &mut State, name: &str, ev: &Value) {
         }
     }
     g.sessions.retain(|_, x| now - x.at < Duration::from_secs(6 * 3600));
+    let sid = ev["session_id"].as_str().unwrap_or("").to_string();
+    if name == "SessionEnd" && g.live.session == sid && g.live.status == Status::Working { g.live = Live::default(); }
+    if name == "PermissionRequest" && g.live.session == sid { g.live.at = Some(now); }
     if matches!(name, "SessionStart" | "SessionEnd" | "PermissionRequest") { return; }
     let l = &mut g.live;
     let fresh = |title: String| Live { status: Status::Working, title, started: Some(now), ..Default::default() };
@@ -179,6 +194,7 @@ fn on_event(g: &mut State, name: &str, ev: &Value) {
         "Stop" => if l.status != Status::Idle { l.status = Status::Done; l.stage = 3; l.done_at = Some(now); l.note.clear(); g.just_done = Some(now); },
         _ => {}
     }
+    g.live.at = Some(now); g.live.session = sid;
 }
 
 /// Prévia do que muda (até 2 linhas que saem e 2 que entram) e quantas ficaram de fora.
@@ -194,6 +210,8 @@ pub fn perm_diff(p: &Perm) -> (Vec<(char, String)>, usize) {
         }
         "Write" => take(ls(&i["content"]), '+', 3),
         "NotebookEdit" => take(ls(&i["new_source"]), '+', 3),
+        // comando de várias linhas: mostra as próximas, para nada passar escondido atrás da primeira
+        "Bash" | "PowerShell" => { let l = ls(&i["command"]); if l.len() > 1 { take(l[1..].to_vec(), ' ', 4) } else { (vec![], 0) } }
         _ => (vec![], 0),
     }
 }
@@ -205,7 +223,7 @@ pub fn perm_text(p: &Perm) -> (String, String) {
     let t = p.tool.as_str(); let i = &p.input;
     let g = |k: &str| i[k].as_str().unwrap_or("").to_string();
     match t {
-        "Bash" | "PowerShell" => ("Claude quer rodar um comando".into(), clip(first_line(&g("command")), 120)),
+        "Bash" | "PowerShell" => ("Claude quer rodar um comando".into(), { let c = first_line(&g("command")); let k = clip(c.clone(), 120); if k.len() < c.len() { format!("{k}…") } else { k } }),
         "Edit" | "MultiEdit" | "Write" | "NotebookEdit" => {
             let f = if g("file_path").is_empty() { g("notebook_path") } else { g("file_path") };
             let b = base_name(&f);
@@ -273,6 +291,7 @@ pub fn install_hooks() -> Result<(), String> {
     write_cfg(&cfg)
 }
 pub fn uninstall_hooks() -> Result<(), String> { write_cfg(&strip(read_cfg()?)) }
+pub fn uninstall_hooks_if_any() -> Result<(), String> { if hooks_state().0 { uninstall_hooks() } else { Ok(()) } }
 fn upgrade_hooks() { let (any, all) = hooks_state(); if any && !all { let _ = install_hooks(); } }
 
 #[cfg(test)]
@@ -288,6 +307,18 @@ mod t {
     #[test] fn previa_do_diff() {
         let p = Perm { id: 1, tool: "Edit".into(), input: json!({"old_string": "a\nb\nc", "new_string": "x"}), cwd: String::new(), reply: channel().0 };
         let (d, m) = perm_diff(&p); assert_eq!((d.len(), m), (3, 1)); assert_eq!(perm_size(&p), (520.0, 181.0));
+    }
+    #[test] fn comando_longo_nao_se_esconde() {
+        let p = Perm { id: 1, tool: "Bash".into(), input: json!({"command": "echo oi\nrm -rf obra\necho fim"}), cwd: String::new(), reply: channel().0 };
+        let (d, m) = perm_diff(&p); assert_eq!((d.len(), m), (2, 0)); assert_eq!(d[0].1, "rm -rf obra");
+        let o = perm_output(Some("always"), &json!({"tool_name": "Bash", "tool_input": {"command": "npm test"}}));
+        assert_eq!(o["hookSpecificOutput"]["decision"]["updatedPermissions"][0]["rules"][0]["ruleContent"], "npm test");
+    }
+    #[test] fn sessao_que_termina_para_de_girar() {
+        let mut g = State::default();
+        on_event(&mut g, "UserPromptSubmit", &json!({"prompt": "oi", "session_id": "a"})); assert!(g.live.working());
+        on_event(&mut g, "SessionEnd", &json!({"session_id": "b"})); assert!(g.live.working());
+        on_event(&mut g, "SessionEnd", &json!({"session_id": "a"})); assert!(!g.live.working());
     }
     #[test] fn testes() { assert!(is_test("npm run test")); assert!(is_test("cargo test --release")); assert!(!is_test("ls -la")); }
     #[test] fn fluxo() {

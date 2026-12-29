@@ -11,7 +11,7 @@ pub enum Outfit { None, Helmet, Headphones, Sunglasses, Santa, Cap, Bow, Scarf, 
 impl Outfit {
     pub const ALL: [(Outfit, &'static str, &'static str, &'static str); 8] = [
         (Outfit::Helmet, "helmet", "Capacete de obra", "Claude trabalhando"), (Outfit::Headphones, "headphones", "Fone de ouvido", "tocando música"),
-        (Outfit::Sunglasses, "sunglasses", "Óculos escuros", "modo foco"), (Outfit::Santa, "santa", "Gorro de Natal", "em dezembro"),
+        (Outfit::Sunglasses, "sunglasses", "Óculos escuros", "modo foco"), (Outfit::Santa, "santa", "Gorro de Natal", "só se você escolher"),
         (Outfit::Cap, "cap", "Boné", "dia a dia"), (Outfit::Bow, "bow", "Laço", "fofura"), (Outfit::Scarf, "scarf", "Cachecol", "dias frios"),
         (Outfit::Crown, "crown", "Coroa", "tarefas do dia 100%"),
     ];

@@ -1,6 +1,6 @@
 [package]
 name = "kon"
-version = "2.1.0"
+version = "2.1.1"
 edition = "2021"
 description = "Kon — o notch do Windows (versão nativa em Rust)"
 
@@ -12,7 +12,7 @@ chrono = "0.4"
 chrono-tz = { version = "0.10", default-features = false }
 ureq = { version = "2", default-features = false, features = ["tls", "json"] }
 iana-time-zone = "0.1"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "webp"] }
 sysinfo = { version = "0.37", default-features = false, features = ["system", "disk"] }
 regex-lite = "0.1"
 arboard = { version = "3", default-features = false }

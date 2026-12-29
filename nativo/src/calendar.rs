@@ -201,7 +201,9 @@ pub fn refresh(st: &Shared, url: &str, force: bool, repaint: impl Fn() + Send + 
         let res: Result<Vec<Event>, String> = (|| {
             if !(u.starts_with("http://") || u.starts_with("https://")) { return Err("Endereço ICS inválido".into()); }
             let r = ureq::get(&u).set("User-Agent", "Kon").timeout(std::time::Duration::from_secs(20)).call().map_err(|e| match e { ureq::Error::Status(c, _) => format!("A agenda respondeu {c}"), _ => "sem conexão".into() })?;
-            let text = r.into_string().map_err(|e| e.to_string())?;
+            // agendas antigas passam de 10 MB: lê até 40 MB
+            let mut raw = vec![]; std::io::Read::read_to_end(&mut std::io::Read::take(r.into_reader(), 40_000_000), &mut raw).map_err(|_| "a conexão caiu no meio".to_string())?;
+            let text = String::from_utf8_lossy(&raw);
             if !text.contains("BEGIN:VCALENDAR") { return Err("Esse link não é um arquivo .ics".into()); }
             Ok(events_from(&text, chrono::Utc::now().timestamp_millis()))
         })();

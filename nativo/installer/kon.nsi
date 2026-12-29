@@ -69,6 +69,8 @@ SectionEnd
 
 Section "Uninstall"
   !insertmacro CloseKon
+  ; tira os avisos do Kon do Claude Code: sem o Kon, ele ficaria tentando falar com um programa que não existe mais
+  nsExec::Exec '"$INSTDIR\${EXE}" --limpar'
   Delete "$INSTDIR\${EXE}"
   Delete "$INSTDIR\Kon.old.exe"
   Delete "$INSTDIR\Desinstalar.exe"
@@ -76,5 +78,7 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\Kon (nativo).lnk"
   DeleteRegKey HKCU "${UNKEY}"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "KonNativo"
-  ; seus ajustes ficam em %APPDATA%\KonNativo caso instale de novo
+  ; os dados ficam, a não ser que você peça para apagar (na desinstalação silenciosa, sempre ficam)
+  MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "Apagar também seus dados do Kon?$\r$\n$\r$\nAjustes, tarefas, lembretes, textos copiados e chaves de IA. Escolha Não se pretende instalar de novo." /SD IDNO IDNO +2
+    RMDir /r "$APPDATA\KonNativo"
 SectionEnd

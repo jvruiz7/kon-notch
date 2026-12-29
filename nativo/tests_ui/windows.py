@@ -87,13 +87,19 @@ move(80, 300); btn(1)
 for i in range(12): move(80 + i * 60, 300 + i * 10)
 time.sleep(.4); shot("05_recorte"); g = grab(); btn(0)
 ok(wait(lambda: last().startswith("view=Ocr"), 8), "soltar o mouse lê o texto"); time.sleep(3); shot("06_ocr"); ok(not vis(win("Kon OCR")), "o recorte fecha"); key(ESC); time.sleep(.6)
+# o menu Iniciar cobre a tela, mas não é um programa em tela cheia
+key(0x5B); time.sleep(2); ok(vis(win(K)), "o menu Iniciar não esconde a ilha"); shot("06b_iniciar"); key(ESC); time.sleep(.8)
 # tela cheia: some e VOLTA
 f = app("cheia"); wait(lambda: rect(win("Teste"))[2] >= SW, 8); time.sleep(.6); click(SW // 2, SH // 2)
 ok(wait(lambda: not vis(win(K)), 8), "some quando um programa entra em tela cheia"); key(CTRL, ALT, 0x45); ok(wait(lambda: vis(win(K)) and last().startswith("view=Panel"), 5), "o atalho traz a ilha por cima da tela cheia"); shot("07_sobre_tela_cheia"); key(CTRL, ALT, 0x45); time.sleep(1.5)
 ok(wait(lambda: not vis(win(K)), 6), "volta a se esconder"); f.kill(); ok(wait(lambda: vis(win(K)), 6), "REAPARECE quando a tela cheia acaba"); time.sleep(1); ok(drawn(), "e volta desenhada"); ok(styles(), "os estilos da janela continuam certos")
 time.sleep(.6); n = len(open(log, errors="replace").read()); move(SW // 2, 10); ok(wait(lambda: last().startswith("view=Panel")), "e continua respondendo ao mouse")
+# lembrete vencendo com um programa em tela cheia: a ilha tem que aparecer por cima
+move(SW // 2, SH - 200); time.sleep(1.2); key(CTRL, ALT, 0x20); wait(lambda: last().startswith("view=Ask")); time.sleep(.5); typ("me lembra em 12 seg de testar"); key(ENTER); time.sleep(.6); key(ESC); t0 = time.time()
+f = app("cheia"); wait(lambda: rect(win("Teste"))[2] >= SW, 8); click(SW // 2, SH // 2); ok(wait(lambda: not vis(win(K)), 6), "escondida antes do lembrete")
+ok(wait(lambda: vis(win(K)) and last().startswith("view=Remind"), 16), "o lembrete aparece por cima da tela cheia"); time.sleep(.8); shot("07b_lembrete"); f.kill(); time.sleep(1); click(SW // 2 + 200, 42); ok(wait(lambda: not last().startswith("view=Remind"), 4), "Ok fecha o lembrete"); move(SW // 2, SH - 200); time.sleep(1.2)
 # páginas e Ajustes
-L = SW // 2 - 330
+L = SW // 2 - 330; move(SW // 2, 10); wait(lambda: last().startswith("view=Panel")); time.sleep(.6)
 click(L + 553, 259); S = "Ajustes do Kon"; ok(wait(lambda: vis(win(S)), 6), "a engrenagem abre a janela de Ajustes"); time.sleep(1.2); shot("08_ajustes"); ok(last().startswith("view=Compact"), "a ilha não cobre os Ajustes"); ok(u.GetForegroundWindow() == win(S), "os Ajustes abrem na frente, com o teclado")
 if vis(win(S)):
     x0, y0, x1, y1 = rect(win(S)); cy = y0 + (y1 - y0 - 560)

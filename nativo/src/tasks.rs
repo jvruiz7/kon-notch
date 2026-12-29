@@ -10,11 +10,9 @@ pub struct Tasks { pub list: Vec<Task> }
 
 impl Tasks {
     fn path() -> std::path::PathBuf { crate::platform::data_dir().join("tasks.json") }
-    pub fn load() -> Self { Tasks { list: std::fs::read_to_string(Self::path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default() } }
+    pub fn load() -> Self { Tasks { list: crate::store::load(&Self::path()).unwrap_or_default() } }
     pub fn save(&self) {
-        let p = Self::path();
-        if let Some(d) = p.parent() { let _ = std::fs::create_dir_all(d); }
-        if let Ok(s) = serde_json::to_string_pretty(&self.list) { let t = p.with_extension("tmp"); if std::fs::write(&t, s).is_ok() { let _ = std::fs::rename(&t, &p); } }
+        crate::store::save(&Self::path(), &self.list, true);
     }
     pub fn add(&mut self, text: &str) {
         let t = text.trim(); if t.is_empty() { return; }

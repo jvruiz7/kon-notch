@@ -27,7 +27,9 @@ pub fn parse(input: &str, now: DateTime<Local>) -> Option<(String, i64)> {
     // dia pedido: "em 3 dias", "dia 15", "dia 5/2", "sexta"
     let mut day: Option<chrono::NaiveDate> = None;
     let today = now.date_naive();
-    if let Some(c) = days.captures(&rest) {
+    // "em 10 min da segunda via do boleto": com o tempo já dito, "segunda" faz parte do texto
+    if rel.is_match(&rest) {}
+    else if let Some(c) = days.captures(&rest) {
         let n: i64 = c[1].parse().unwrap_or(1);
         day = Some(today + Duration::days(if c[2].to_lowercase().starts_with('s') { n * 7 } else { n }));
         let w = c[0].to_string(); rest = rest.replacen(&w, " ", 1);
@@ -100,12 +102,8 @@ pub fn day_label(d: DateTime<Local>, now: DateTime<Local>) -> String {
 }
 
 fn file() -> std::path::PathBuf { crate::platform::data_dir().join("reminders.json") }
-pub fn load() -> Vec<Rem> { std::fs::read_to_string(file()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default() }
-pub fn save(l: &[Rem]) {
-    let p = file();
-    if let Some(d) = p.parent() { let _ = std::fs::create_dir_all(d); }
-    if let Ok(s) = serde_json::to_string(l) { let t = p.with_extension("tmp"); if std::fs::write(&t, s).is_ok() { let _ = std::fs::rename(&t, &p); } }
-}
+pub fn load() -> Vec<Rem> { crate::store::load(&file()).unwrap_or_default() }
+pub fn save(l: &[Rem]) { crate::store::save(&file(), &l, true); }
 
 #[cfg(test)]
 mod t {
@@ -132,6 +130,7 @@ mod t {
         assert_eq!(f("me lembra amanhã de comprar pão"), ("Comprar pão".into(), "22/11 09:00".into()));
         assert_eq!(f("me lembra à meia-noite de dormir"), ("Dormir".into(), "22/11 00:00".into()));
         assert_eq!(f("me lembra às 9h amanhã de sair"), ("Sair".into(), "22/11 09:00".into()));
+        assert_eq!(f("me lembra em 10 min da segunda via do boleto"), ("Segunda via do boleto".into(), "21/11 10:10".into()));
         assert!(parse("quanto é 2+2", now()).is_none());
         assert!(parse("me lembra de comprar pão", now()).is_none());
     }
