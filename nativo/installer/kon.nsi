@@ -69,6 +69,8 @@ Section "Kon" SecMain
   IfFileExists "$INSTDIR\${EXE}" 0 +2
     Rename "$INSTDIR\${EXE}" "$INSTDIR\Kon.old.exe"
   File "/oname=${EXE}" "..\target\release\kon.exe"
+  ; a cópia antiga já pode sair (se ainda estiver em uso, o Kon apaga quando abrir)
+  Delete "$INSTDIR\Kon.old.exe"
   WriteUninstaller "$INSTDIR\Desinstalar.exe"
   CreateShortcut "$SMPROGRAMS\Kon (nativo).lnk" "$INSTDIR\${EXE}" "" "$INSTDIR\${EXE}" 0
   WriteRegStr HKCU "${UNKEY}" "DisplayName" "Kon (nativo)"
