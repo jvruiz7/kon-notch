@@ -2557,7 +2557,13 @@ impl KonApp {
                 let rs = ui.interact(br.intersect(area), ui.id().with(("mcol", *id)), Sense::click()).on_hover_text(*label);
                 let on = self.settings.mascot_color == *id;
                 if on || rs.hovered() { pc.circle_stroke(ce, 12.5, Stroke::new(2.0_f32, dim(if on { 255 } else { 90 }))); }
-                pc.circle_filled(ce, 9.5, hexc(*c)); if *id == "auto" { pc.circle_stroke(ce, 9.0, Stroke::new(1.0_f32, Color32::from_rgb(124, 140, 214))); }
+                if *id == "branco" { pc.circle_filled(ce, 9.5, dim(255)); } else {
+                    // corpo preto com a cor em cima, como no mascote
+                    let pts: Vec<Pos2> = (0..40).map(|i| { let an = i as f32 / 40.0 * std::f32::consts::TAU; ce + vec2(an.cos(), an.sin()) * 9.5 }).collect();
+                    let (top, base) = (hexc(*c), Color32::from_rgb(13, 14, 20));
+                    mascot::blob(&pc, &pts, ce, |q| fade(lerp_c(top, base, ((q.y - ce.y + 5.0) / 11.0).clamp(0.0, 1.0)), alpha));
+                    if *id == "preto" { pc.circle_stroke(ce, 9.0, Stroke::new(1.0_f32, fade(Color32::from_rgb(124, 140, 214), alpha))); }
+                }
                 if vis(br) && rs.clicked() { self.settings.mascot_color = id.to_string(); self.settings.save(); }
                 cx -= 30.0;
             }
@@ -2814,7 +2820,7 @@ impl KonApp {
         let pose0 = self.pose(ui, c);
         let foot = c.y + 2.1 * 5.0 * size;
         let hop_k = (2.6 / size).min(1.0); // grande, pula proporcionalmente menos para não sair da ilha
-        for k in 0..6 { let f = (1.0 - pose0.hop * 0.35) * (1.0 - k as f32 * 0.13); p.add(Shape::ellipse_filled(pos2(c.x, foot + 2.5 * size), vec2(12.5 * size * f, 1.9 * size * f), fade(Color32::BLACK, a * 0.13))); }
+        for k in 0..6 { let f = (1.0 - pose0.hop * 0.35) * (1.0 - k as f32 * 0.13); p.add(Shape::ellipse_filled(pos2(c.x, foot + 2.5 * size), vec2(14.0 * size * f, 1.9 * size * f), fade(Color32::BLACK, a * 0.13))); }
         let base = { let m = self.media.snapshot(); self.compact_mood(&m) };
         let mood = self.hero_mood(base);
         let t = ui.input(|i| i.time) as f32;
