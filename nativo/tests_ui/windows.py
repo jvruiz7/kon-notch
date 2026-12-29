@@ -52,7 +52,9 @@ move(SW // 2, SH - 200)
 p = start(); K = "KonNativo"
 if not ok(wait(lambda: vis(win(K)) and "view=" in open(log, errors="replace").read(), 25), "a ilha abre e desenha"):
     e = os.path.join(kd, "erro.log"); print(open(e, errors="replace").read() if os.path.exists(e) else "sem erro.log"); shot("falha_inicial"); sys.exit(1)
-time.sleep(4); shot("01_fechada")
+def styles(): e = u.GetWindowLongW(win(K), -20) & 0xffffffff; return bool(e & 0x80) and not e & 0x40000 and bool(e & 0x08000000)
+def drawn(): q = grab().getpixel((SW // 2 - 60, 12)); return max(q) < 130 and q[0] > q[1]
+time.sleep(4); shot("01_fechada"); ok(styles(), "fora do Alt+Tab e da barra de tarefas, sem roubar o foco")
 l, t, r, b = rect(win(K)); ok(abs((l + r) / 2 - SW / 2) <= 2 and t == 0, f"centralizada no topo ({l},{t},{r},{b})")
 px = grab().getpixel((SW // 2 - 60, 12)); ok(max(px) < 130 and px[0] > px[1] and max(px) > 24, f"Vidro: papel de parede escurecido atrás da ilha (cor {px})")
 c = psutil.Process(p.pid); c.cpu_percent(); time.sleep(8); cpu = c.cpu_percent(); mem = c.memory_info().rss / 1e6
@@ -88,11 +90,11 @@ ok(wait(lambda: last().startswith("view=Ocr"), 8), "soltar o mouse lê o texto")
 # tela cheia: some e VOLTA
 f = app("cheia"); wait(lambda: rect(win("Teste"))[2] >= SW, 8); time.sleep(.6); click(SW // 2, SH // 2)
 ok(wait(lambda: not vis(win(K)), 8), "some quando um programa entra em tela cheia"); key(CTRL, ALT, 0x45); ok(wait(lambda: vis(win(K)) and last().startswith("view=Panel"), 5), "o atalho traz a ilha por cima da tela cheia"); shot("07_sobre_tela_cheia"); key(CTRL, ALT, 0x45); time.sleep(1.5)
-ok(wait(lambda: not vis(win(K)), 6), "volta a se esconder"); f.kill(); ok(wait(lambda: vis(win(K)), 6), "REAPARECE quando a tela cheia acaba")
+ok(wait(lambda: not vis(win(K)), 6), "volta a se esconder"); f.kill(); ok(wait(lambda: vis(win(K)), 6), "REAPARECE quando a tela cheia acaba"); time.sleep(1); ok(drawn(), "e volta desenhada"); ok(styles(), "os estilos da janela continuam certos")
 time.sleep(.6); n = len(open(log, errors="replace").read()); move(SW // 2, 10); ok(wait(lambda: last().startswith("view=Panel")), "e continua respondendo ao mouse")
 # páginas e Ajustes
 L = SW // 2 - 330
-click(L + 553, 259); S = "Ajustes do Kon"; ok(wait(lambda: vis(win(S)), 6), "a engrenagem abre a janela de Ajustes"); time.sleep(1.2); shot("08_ajustes")
+click(L + 553, 259); S = "Ajustes do Kon"; ok(wait(lambda: vis(win(S)), 6), "a engrenagem abre a janela de Ajustes"); time.sleep(1.2); shot("08_ajustes"); ok(last().startswith("view=Compact"), "a ilha não cobre os Ajustes")
 if vis(win(S)):
     x0, y0, x1, y1 = rect(win(S)); cy = y0 + (y1 - y0 - 560)
     for k in range(10): click(x0 + 110, cy + 74 + 17 + 38 * k); (shot(f"09_ajustes_{k}") if k in (1, 2) else None)
@@ -107,7 +109,7 @@ def cb(h, _):
 u.EnumWindows(EP(cb), 0); move(SW // 2, SH - 200); time.sleep(1)
 if ok(bool(tray), "o ícone perto do relógio existe"):
     u.PostMessageW(tray[0], 6002, 0, 0x0202); ok(wait(lambda: last().startswith("view=Panel"), 4), "clique no ícone abre o painel"); time.sleep(5)
-    u.PostMessageW(tray[0], 6002, 0, 0x0205); time.sleep(1); shot("11_menu"); mh = u.FindWindowW("#32768", None); mr = rect(mh) if mh else (0, 0, 0, 0); ok(bool(mh), "clique direito abre o menu"); click((mr[0] + mr[2]) // 2, mr[3] - 14); ok(wait(lambda: p.poll() is not None, 6), "\"Sair do Kon\" sai de verdade")
+    u.PostMessageW(tray[0], 6002, 0, 0x0204); time.sleep(1); shot("11_menu"); mh = u.FindWindowW("#32768", None); mr = rect(mh) if mh else (0, 0, 0, 0); ok(bool(mh), "clique direito abre o menu"); click((mr[0] + mr[2]) // 2, mr[3] - 14); ok(wait(lambda: p.poll() is not None, 6), "\"Sair do Kon\" sai de verdade")
 if p.poll() is None: p.kill()
 # acabamento Preto
 s = json.load(open(os.path.join(kd, "settings.json"), encoding="utf8")); s["finish"] = "preto"; json.dump(s, open(os.path.join(kd, "settings.json"), "w")); p = start(); wait(lambda: vis(win(K)), 15); time.sleep(2); move(SW // 2, 10); time.sleep(1.8); shot("12_preto"); p.kill(); a.kill()

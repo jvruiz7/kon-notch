@@ -39,6 +39,10 @@ for px in range(330, 925, 7):
         if app.poll() is not None: fails.append("a janela de Ajustes derrubou o app"); break
         subprocess.run(["import", "-window", "root", "-crop", "760x560+20+600", "/tmp/clk_ajustes.png"], env=env)
         key("Escape", "Ajustes do Kon"); time.sleep(0.5); click(600, 20); time.sleep(0.8)
+    elif "settings=open" in after:  # mesma engrenagem de novo: a ilha fica fechada, sem reabrir por cima dos Ajustes
+        time.sleep(0.6)
+        if not [l for l in open("/tmp/kon-clicks.log").read().splitlines() if l.startswith("view=")][-1].startswith("view=Compact"): fails.append("a ilha reabriu por cima dos Ajustes")
+        key("Escape", "Ajustes do Kon"); time.sleep(0.5); click(600, 20); time.sleep(0.8)
     if "Ask" in after:
         shot("perguntar"); key("Escape"); time.sleep(0.4); click(600, 20); time.sleep(0.6)
 # lembrete falado: pede pelo Perguntar e espera o cartão aparecer sozinho

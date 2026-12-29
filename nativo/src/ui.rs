@@ -99,6 +99,8 @@ pub struct KonApp {
     w: Spring, h: Spring,
     hit: Arc<Mutex<Hit>>,
     passthrough: bool,
+    /// Você fechou o painel com o mouse ainda em cima (Esc, atalho, engrenagem): só reabre depois que o mouse sair.
+    hold: bool, hover_view: View,
     hover_since: Option<Instant>,
     leave_since: Option<Instant>,
     placed: bool,
@@ -237,7 +239,7 @@ impl KonApp {
             // KON_DEMO=painel abre já com o painel (só para capturas de teste)
             view: match std::env::var("KON_DEMO").as_deref() { Ok("painel") => View::Panel, Ok("traduzir") => View::Translate, Ok("texto") => View::TextAct, Ok("perguntar") => View::Ask, Ok("soltar") => View::Drop, _ => View::Compact },
             w: Spring::new(COMPACT.x), h: Spring::new(COMPACT.y),
-            hit, passthrough: true,
+            hit, passthrough: false, hold: false, hover_view: View::Compact,
             hover_since: None, leave_since: None,
             placed: false,
             last_frame: Instant::now(),
@@ -477,9 +479,12 @@ impl eframe::App for KonApp {
             }
         }
         // abrir ao passar o mouse (com um respiro de 90 ms) e fechar ao sair (280 ms de tolerância)
+        if inside && self.view == View::Compact && self.hover_view != View::Compact { self.hold = true; }
+        if !inside { self.hold = false; }
+        self.hover_view = self.view;
         if inside {
             self.leave_since = None;
-            if self.view == View::Compact && self.settings.open_mode != "click" && !has_perm && act.is_none() && !self.settings.locked && !crate::platform::mouse_down() {
+            if self.view == View::Compact && !self.hold && self.settings.open_mode != "click" && !has_perm && act.is_none() && !self.settings.locked && !crate::platform::mouse_down() {
                 let t = *self.hover_since.get_or_insert(now);
                 if now - t > Duration::from_millis(if self.settings.open_mode == "delay" { 450 } else { 110 }) { self.view = View::Panel; }
             }

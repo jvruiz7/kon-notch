@@ -58,7 +58,8 @@ fn main() -> eframe::Result<()> {
             .with_resizable(false)
             .with_always_on_top()
             .with_taskbar(false)
-            .with_mouse_passthrough(cfg!(windows)),
+            // nasce sem "clique atravessa": com ele desde a criação, o Windows não desenha a janela até o modo mudar uma vez
+            .with_mouse_passthrough(false),
         vsync: true,
         renderer,
         ..Default::default()

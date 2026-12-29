@@ -361,12 +361,31 @@ mod imp {
         Ok(out.join("\n"))
     }
 
+    /// Com o teclado na ilha (Perguntar, Traduzir...). Fora disso ela nunca pega o foco.
+    static FOCUSABLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    fn wanted_ex(ex: u32) -> u32 {
+        let ex = (ex | WS_EX_TOOLWINDOW.0) & !WS_EX_APPWINDOW.0;
+        if FOCUSABLE.load(std::sync::atomic::Ordering::Relaxed) { ex & !WS_EX_NOACTIVATE.0 } else { ex | WS_EX_NOACTIVATE.0 }
+    }
+    /// O winit regrava os estilos da janela a cada troca de "clique atravessa" e apagava os do Kon
+    /// (ele voltava ao Alt+Tab e um clique roubava o foco). Aqui cada troca é corrigida antes de valer.
+    unsafe extern "system" fn keep_styles(h: HWND, msg: u32, wp: windows::Win32::Foundation::WPARAM, lp: windows::Win32::Foundation::LPARAM, _id: usize, _data: usize) -> windows::Win32::Foundation::LRESULT {
+        unsafe {
+            if msg == WM_STYLECHANGING && wp.0 as i32 == GWL_EXSTYLE.0 && lp.0 != 0 {
+                let st = &mut *(lp.0 as *mut STYLESTRUCT);
+                st.styleNew = wanted_ex(st.styleNew);
+            }
+            windows::Win32::UI::Shell::DefSubclassProc(h, msg, wp, lp)
+        }
+    }
+
     /// Esconde o Kon da barra de tarefas e do Alt+Tab, e o mantém acima de tudo.
     pub fn make_tool_window() {
         if let Some(h) = hwnd() {
             unsafe {
+                let _ = windows::Win32::UI::Shell::SetWindowSubclass(h, Some(keep_styles), 0x4B4F4E, 0);
                 let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
-                SetWindowLongPtrW(h, GWL_EXSTYLE, ex | (WS_EX_TOOLWINDOW.0 as isize) | (WS_EX_NOACTIVATE.0 as isize));
+                SetWindowLongPtrW(h, GWL_EXSTYLE, ex); // passa por keep_styles
                 let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             }
         }
@@ -376,9 +395,8 @@ mod imp {
     pub fn set_focusable(on: bool) {
         if let Some(h) = hwnd() {
             unsafe {
-                let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
-                let na = WS_EX_NOACTIVATE.0 as isize;
-                SetWindowLongPtrW(h, GWL_EXSTYLE, if on { ex & !na } else { ex | na });
+                FOCUSABLE.store(on, std::sync::atomic::Ordering::Relaxed);
+                SetWindowLongPtrW(h, GWL_EXSTYLE, wanted_ex(GetWindowLongPtrW(h, GWL_EXSTYLE) as u32) as i32 as isize);
                 // ao fechar, devolve o foco ao programa em que você estava
                 static PREV: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
                 use std::sync::atomic::Ordering::Relaxed;
