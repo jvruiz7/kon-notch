@@ -44,17 +44,17 @@ pub struct Settings {
     pub lyrics_on: bool,
     pub focus_log: Vec<(i64, u32)>,
     pub auto_start: bool,
-    pub character: String,
     pub mascot_color: String,
     pub mascot_eyes: String,
     pub eyes_follow: bool,
     pub dnd_saved: Option<i32>,
+    pub finish: String,
     pub rev: u32,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { open_mode: "hover".into(), approvals: true, focus_minutes: 25, page: "home".into(), clipboard_on: true, water_day: String::new(), water_count: 0, sys_alerts: true, claude_plan: "auto".into(), display: "primary".into(), dnd: false, locked: false, privacy: false, page_order: ["home","files","clip","music","weather","focus","todo","claude","quick","system","water"].iter().map(|s| s.to_string()).collect(), pages_off: vec![], provider: "gemini".into(), gemini_model: "gemini-flash-latest".into(), claude_model: "claude-haiku-5-5".into(), web_search: true, gemini_key_enc: String::new(), anthropic_key_enc: String::new(), outfit: "auto".into(), accent: "aurora".into(), glow: 1.0, notch_size: "normal".into(), hide_fullscreen: true, slim_over_max: true, hide_in_capture: false, sounds_on: true, sound_pack: "retro".into(), sound_vol: 0.6, focus_dnd: true, ics_url: String::new(), onboarded: false, auto_update: true, loc_id: "auto".into(), lyrics_on: true, focus_log: vec![], auto_start: true, character: "tofu".into(), mascot_color: "auto".into(), mascot_eyes: "classico".into(), eyes_follow: true, dnd_saved: None, rev: 1 }
+        Settings { open_mode: "hover".into(), approvals: true, focus_minutes: 25, page: "home".into(), clipboard_on: true, water_day: String::new(), water_count: 0, sys_alerts: true, claude_plan: "auto".into(), display: "primary".into(), dnd: false, locked: false, privacy: false, page_order: ["home","files","clip","music","weather","focus","todo","claude","quick","system","water"].iter().map(|s| s.to_string()).collect(), pages_off: vec![], provider: "gemini".into(), gemini_model: "gemini-flash-latest".into(), claude_model: "claude-haiku-5-5".into(), web_search: true, gemini_key_enc: String::new(), anthropic_key_enc: String::new(), outfit: "auto".into(), accent: "aurora".into(), glow: 1.0, notch_size: "normal".into(), hide_fullscreen: true, slim_over_max: true, hide_in_capture: false, sounds_on: true, sound_pack: "retro".into(), sound_vol: 0.6, focus_dnd: true, ics_url: String::new(), onboarded: false, auto_update: true, loc_id: "auto".into(), lyrics_on: true, focus_log: vec![], auto_start: true, mascot_color: "auto".into(), mascot_eyes: "classico".into(), eyes_follow: true, dnd_saved: None, finish: "vidro".into(), rev: 1 }
     }
 }
 

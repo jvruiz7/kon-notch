@@ -42,6 +42,52 @@ mod imp {
         LAST.store(h.0 as isize, Relaxed);
         Some(h)
     }
+    /// Canto de cima da janela, em pixels físicos.
+    pub fn window_origin() -> Option<(i32, i32)> { let h = hwnd()?; let mut r = RECT::default(); unsafe { GetWindowRect(h, &mut r).ok()?; } Some((r.left, r.top)) }
+    /// "Efeitos de animação" desligados em Configurações > Acessibilidade.
+    pub fn reduced_motion() -> bool {
+        let mut on = windows::core::BOOL(1);
+        unsafe { let _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut on as *mut _ as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)); }
+        !on.as_bool()
+    }
+    /// Papel de parede do monitor em que o Kon está (cada monitor pode ter o seu).
+    pub fn wallpaper() -> Option<crate::glass::Wall> {
+        use windows::core::PCWSTR;
+        use windows::Win32::Graphics::Gdi::{MonitorFromWindow, MONITOR_DEFAULTTONEAREST};
+        use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_MULTITHREADED};
+        use windows::Win32::UI::Shell::{DesktopWallpaper, IDesktopWallpaper};
+        thread_local! { static DW: std::cell::RefCell<Option<IDesktopWallpaper>> = const { std::cell::RefCell::new(None) }; }
+        unsafe {
+            let h = hwnd()?;
+            let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+            if !GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut mi).as_bool() { return None; }
+            let r = mi.rcMonitor;
+            let mut wall = crate::glass::Wall { x: r.left, y: r.top, w: (r.right - r.left).max(1), h: (r.bottom - r.top).max(1), mode: 4, bg: [32, 40, 72], ..Default::default() };
+            let dw = DW.with(|d| { let mut d = d.borrow_mut(); if d.is_none() { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); *d = CoCreateInstance(&DesktopWallpaper, None, CLSCTX_ALL).ok(); } d.clone() });
+            let Some(dw) = dw else { return Some(wall) };
+            let take = |p: windows::core::PWSTR| { let s = p.to_string().unwrap_or_default(); CoTaskMemFree(Some(p.0 as *const _)); s };
+            if let Ok(p) = dw.GetPosition() { wall.mode = p.0.clamp(0, 5) as u8; }
+            if let Ok(c) = dw.GetBackgroundColor() { wall.bg = [c.0 as u8, (c.0 >> 8) as u8, (c.0 >> 16) as u8]; }
+            let mut all: Option<RECT> = None;
+            let mut first = None;
+            match dw.GetMonitorDevicePathCount() {
+                Ok(n) => for i in 0..n {
+                    let Ok(id) = dw.GetMonitorDevicePathAt(i) else { continue };
+                    let ids = PCWSTR(id.0);
+                    if let Ok(mr) = dw.GetMonitorRECT(ids) {
+                        all = Some(all.map_or(mr, |a| RECT { left: a.left.min(mr.left), top: a.top.min(mr.top), right: a.right.max(mr.right), bottom: a.bottom.max(mr.bottom) }));
+                        let path = dw.GetWallpaper(ids).map(take).unwrap_or_default();
+                        if (mr.left - r.left).abs() <= 2 && (mr.top - r.top).abs() <= 2 { wall.path = path; } else if first.is_none() { first = Some(path); }
+                    }
+                    CoTaskMemFree(Some(id.0 as *const _));
+                },
+                Err(_) => { DW.with(|d| *d.borrow_mut() = None); } // o Explorer reiniciou: conecta de novo na próxima
+            }
+            if wall.path.is_empty() { if let Some(p) = first { wall.path = p; } }
+            if wall.mode == 5 { wall.span = all.map(|a| (a.left, a.top, a.right - a.left, a.bottom - a.top)); }
+            Some(wall)
+        }
+    }
     pub fn is_visible() -> bool { hwnd().map_or(true, |h| unsafe { IsWindowVisible(h).as_bool() }) }
     /// Botão esquerdo do mouse apertado (em qualquer janela).
     pub fn mouse_down() -> bool { unsafe { (windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(1) as u16 & 0x8000) != 0 } }
@@ -368,6 +414,9 @@ mod imp {
     pub fn set_visible(_on: bool) {}
     pub fn show_async() {}
     pub fn is_visible() -> bool { true }
+    pub fn window_origin() -> Option<(i32, i32)> { Some((190, 0)) }
+    pub fn reduced_motion() -> bool { std::env::var("KON_CALM").is_ok() }
+    pub fn wallpaper() -> Option<crate::glass::Wall> { std::env::var("KON_WALL").ok().map(|path| crate::glass::Wall { path, w: 1200, h: 700, mode: 4, ..Default::default() }) }
     pub fn mouse_down() -> bool { false }
     pub fn clip_seq() -> u32 { 0 }
     pub fn clip_private() -> bool { false }

@@ -28,21 +28,17 @@ fn tint(m: Mood) -> Color32 {
 
 /* ───────── personagem, cor e olhos (Ajustes → Mascote) ───────── */
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Body { Drop, Tofu }
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Eyes { Classic, Shiny, Big }
-pub const BODIES: [(Body, &str, &str); 2] = [(Body::Tofu, "tofu", "Tofu"), (Body::Drop, "gota", "Gota")];
 pub const EYES: [(Eyes, &str, &str); 3] = [(Eyes::Classic, "classico", "Clássico"), (Eyes::Shiny, "brilho", "Brilhante"), (Eyes::Big, "grande", "Curioso")];
-/// "auto" usa a cor natural de cada personagem.
+/// "auto" é o branco natural do Tofu.
 pub const COLORS: [(&str, &str, u32); 8] = [("auto", "Natural", 0), ("branco", "Branco", 0xFFFFFF), ("laranja", "Laranja", 0xFF9A4D), ("amarelo", "Amarelo", 0xFFD35C), ("menta", "Menta", 0x8FE3C0), ("azul", "Azul", 0x8CC8FF), ("lilas", "Lilás", 0xC3B1FF), ("rosa", "Rosa", 0xFFB0CF)];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Style { pub body: Body, pub color: Option<u32>, pub eyes: Eyes, pub accent: [u32; 4] }
+pub struct Style { pub color: Option<u32>, pub eyes: Eyes }
 impl Style {
-    pub fn from_ids(body: &str, color: &str, eyes: &str) -> Style {
-        Style { body: BODIES.iter().find(|b| b.1 == body).map_or(Body::Tofu, |b| b.0), color: COLORS.iter().find(|c| c.0 == color && c.0 != "auto").map(|c| c.2), eyes: EYES.iter().find(|e| e.1 == eyes).map_or(Eyes::Classic, |e| e.0), accent: [0x06b6d4, 0x2563eb, 0x4f46e5, 0x9333ea] }
+    pub fn from_ids(color: &str, eyes: &str) -> Style {
+        Style { color: COLORS.iter().find(|c| c.0 == color && c.0 != "auto").map(|c| c.2), eyes: EYES.iter().find(|e| e.1 == eyes).map_or(Eyes::Classic, |e| e.0) }
     }
-    fn rgb(&self) -> Color32 { hex(self.color.unwrap_or(match self.body { Body::Drop => self.accent[1], Body::Tofu => 0xFFFFFF })) }
 }
 
 /// Postura do momento: para onde olha (−1..1), piscada (0 aberto, 1 fechado), amassado (− estica, + achata) e pulo (0..1).
@@ -52,7 +48,7 @@ pub struct Pose { pub look: egui::Vec2, pub blink: f32, pub squash: f32, pub hop
 fn mix(a: Color32, b: Color32, t: f32) -> Color32 { let l = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8; Color32::from_rgb(l(a.r(), b.r()), l(a.g(), b.g()), l(a.b(), b.b())) }
 
 /// Contorno com 1 px de transição para transparente (bordas lisas): devolve os anéis de dentro e de fora.
-fn feather(p: &egui::Painter, pts: &[Pos2]) -> (Vec<Pos2>, Vec<Pos2>) {
+pub fn feather(p: &egui::Painter, pts: &[Pos2]) -> (Vec<Pos2>, Vec<Pos2>) {
     let half = 0.55 / p.ctx().pixels_per_point();
     let n = pts.len();
     let area: f32 = (0..n).map(|i| { let (a, b) = (pts[i], pts[(i + 1) % n]); a.x * b.y - b.x * a.y }).sum();
@@ -72,7 +68,7 @@ fn skirt(mesh: &mut egui::Mesh, inner: &[Pos2], outer: &[Pos2], col: &impl Fn(Po
     for i in 0..n { let (a, b) = (k + 2 * i, k + 2 * ((i + 1) % n)); mesh.add_triangle(a, a + 1, b); mesh.add_triangle(a + 1, b + 1, b); }
 }
 /// Forma cheia com degradê vertical e borda lisa.
-fn blob(p: &egui::Painter, pts: &[Pos2], center: Pos2, col: impl Fn(Pos2) -> Color32) {
+pub fn blob(p: &egui::Painter, pts: &[Pos2], center: Pos2, col: impl Fn(Pos2) -> Color32) {
     let (inn, out) = feather(p, pts);
     let mut mesh = egui::Mesh::default();
     mesh.colored_vertex(center, col(center));
@@ -111,49 +107,30 @@ pub fn draw(p: &egui::Painter, center: Pos2, size: f32, mood: Mood, outfit: Outf
         let q = pos2(c.x + x * s * kx, foot + (y * s - h / 2.0) * ky);
         let d = q - c; pos2(c.x + d.x * cs - d.y * sn, c.y + d.x * sn + d.y * cs)
     };
-    let base = { let b = st.rgb(); let tn = tint(mood); if b == Color32::WHITE { tn } else { mix(b, tn, 0.12) } };
-    let (top, bot) = (mix(base, Color32::WHITE, 0.18), mix(base, Color32::BLACK, 0.12));
-    let shade = |q: Pos2| fade(mix(top, bot, ((q.y - (foot - h * ky)) / (h * ky)).clamp(0.0, 1.0).powf(1.6)), a);
+    let base = { let b = hex(st.color.unwrap_or(0xFFFFFF)); let tn = tint(mood); if b == Color32::WHITE { tn } else { mix(b, tn, 0.12) } };
+    let (top, bot) = (mix(base, Color32::WHITE, 0.35), if st.color.is_none_or(|c| c == 0xFFFFFF) { mix(base, hex(0xB9BEDA), 0.82) } else { mix(base, Color32::BLACK, 0.2) });
+    let shade = |q: Pos2| fade(mix(top, bot, ((q.y - (foot - h * ky)) / (h * ky)).clamp(0.0, 1.0).powf(1.35)), a);
     let rr = |hw: f32, y0: f32, y1: f32, r: f32| -> Vec<Pos2> {
         let mut v = vec![];
         for (cx, cy, st) in [(hw - r, y1 - r, 0.0f32), (-hw + r, y1 - r, 90.0), (-hw + r, y0 + r, 180.0), (hw - r, y0 + r, 270.0)] { for i in 0..=10 { let an = (st + i as f32 * 9.0).to_radians(); v.push(m(cx + r * an.cos(), cy + r * an.sin())); } }
         v
     };
-    let ink = fade(if st.body == Body::Drop { Color32::WHITE } else { INK }, a);
-    match st.body {
-        Body::Drop => {
-            // gota de luz: contorno que ondula devagar, com as cores do destaque
-            let (g0, g1, g2) = match st.color { Some(k) => (mix(hex(k), Color32::WHITE, 0.45), hex(k), mix(hex(k), Color32::BLACK, 0.38)), None => (mix(hex(st.accent[0]), Color32::WHITE, 0.25), hex(st.accent[1]), hex(st.accent[3])) };
-            let amp = if matches!(mood, Mood::Working | Mood::Music | Mood::Listening) { 1.9 } else { 1.0 };
-            let v: Vec<Pos2> = (0..72).map(|i| {
-                let an = i as f32 / 72.0 * TAU;
-                let k = 1.0 + amp * (0.022 * (3.0 * an + t * 1.5).sin() + 0.018 * (2.0 * an - t * 1.1).sin());
-                let (sn, cs) = an.sin_cos();
-                m(2.42 * k * cs * (1.0 + 0.07 * sn), 2.16 * k * sn)
-            }).collect();
-            if size >= 1.2 { for k in 0..10 { let f = 1.05 + k as f32 * 0.05; let v: Vec<Pos2> = v.iter().map(|q| c + (*q - c) * f).collect(); blob(p, &v, c, |_| fade(g1, a * 0.035)); } }
-            let tone = |q: Pos2| { let d = (((q.x - c.x) / (2.4 * s) + (q.y - c.y) / (2.1 * s)) * 0.36 + 0.5).clamp(0.0, 1.0); fade(if d < 0.5 { mix(g0, g1, d * 2.0) } else { mix(g1, g2, d * 2.0 - 1.0) }, a) };
-            blob(p, &v, c, tone);
-            // luz do alto e reflexo na borda de baixo
-            let hl: Vec<Pos2> = (0..28).map(|i| { let an = i as f32 / 28.0 * TAU; m(-0.55 + 1.15 * an.cos(), -1.5 + 0.33 * an.sin()) }).collect();
-            blob(p, &hl, m(-0.55, -1.5), |_| fade(Color32::from_white_alpha(if size > 1.2 { 62 } else { 40 }), a));
-        }
-        Body::Tofu => blob(p, &rr(2.6, -2.1, 2.1, 1.55), c, shade),
-    }
+    let ink = fade(INK, a);
+    blob(p, &rr(2.6, -2.1, 2.1, 1.84), c, shade);
     // brilho de vidro no alto (só aparece quando ele está grande)
-    if size >= 1.6 { let v: Vec<Pos2> = (0..20).map(|i| { let an = i as f32 / 20.0 * TAU; m(-1.35 + 0.55 * an.cos(), -1.45 + 0.2 * an.sin()) }).collect(); if st.body == Body::Tofu { blob(p, &v, m(-1.35, -1.45), |_| fade(Color32::from_white_alpha(130), a)); } }
+    if size >= 1.6 && mood != Mood::Eating { let v: Vec<Pos2> = (0..24).map(|i| { let an = i as f32 / 24.0 * TAU; m(-0.95 + 0.9 * an.cos(), -1.68 + 0.17 * an.sin()) }).collect(); blob(p, &v, m(-0.95, -1.68), |_| fade(Color32::from_white_alpha(210), a)); }
     // ── olhos ──
     let e = 1.25 / 5.0; // unidades do desenho original dos olhos
     let gap = 5.2 * e * match st.eyes { Eyes::Big => 0.72, _ => 1.0 };
     let (lx, ly) = (pose.look.x * 0.62, pose.look.y * 0.5);
-    let ey = match st.body { Body::Drop => -0.12, Body::Tofu => 0.0 };
+    let ey = 0.05;
     match mood {
-        Mood::Done | Mood::Music | Mood::Eating | Mood::Sleep => {
+        Mood::Done | Mood::Music | Mood::Sleep => {
             let down = mood == Mood::Sleep;
             let (aw, ah) = (4.6 * e, 3.0 * e);
             for k in [-1.0f32, 1.0] {
                 let cx = k * (gap / 2.0 + aw / 2.0) + lx * 0.5;
-                let y0 = ey - ah / 2.0 + ly * 0.4 + if mood == Mood::Eating { 0.55 } else { 0.0 };
+                let y0 = ey - ah / 2.0 + ly * 0.4;
                 let (p0, ct, p1) = if down { ((1.0, 1.0), (4.5, 6.0), (8.0, 1.0)) } else { ((1.0, 5.0), (4.5, 0.0), (8.0, 5.0)) };
                 let q = |(x, y): (f32, f32)| m(cx - aw / 2.0 + x / 9.0 * aw, y0 + y / 6.0 * ah);
                 p.add(Shape::line(quad(q(p0), q(ct), q(p1), 12), Stroke::new(1.9 / 9.0 * aw * s, ink)));
@@ -169,49 +146,37 @@ pub fn draw(p: &egui::Painter, center: Pos2, size: f32, mood: Mood, outfit: Outf
             }
             cheeks(p, &m, s, a);
         }
-        _ if st.body == Body::Drop => {
-            // olhos redondos com pupila: é ela que corre atrás do mouse
-            let k = match st.eyes { Eyes::Classic => 1.0, Eyes::Shiny => 1.12, Eyes::Big => 1.28 };
-            let r0 = 0.74 * k * if mood == Mood::Attention { 1.12 } else { 1.0 };
-            let open = (1.0 - pose.blink).clamp(0.07, 1.0) * if mood == Mood::Calm { 0.55 } else { 1.0 };
-            let shift = if matches!(mood, Mood::Working | Mood::Listening) { (t * TAU / 1.8).sin() * 0.24 } else { 0.0 };
-            let oval = |cx: f32, cy: f32, rx: f32, ry: f32| -> Vec<Pos2> { (0..30).map(|i| { let an = i as f32 / 30.0 * TAU; m(cx + rx * an.cos(), cy + ry * an.sin()) }).collect() };
-            for z in [-1.0f32, 1.0] {
-                let (cx, cy) = (z * (0.98 + 0.12 * (k - 1.0)) + pose.look.x * 0.34, ey + pose.look.y * 0.26);
-                blob(p, &oval(cx, cy, r0, r0 * open), m(cx, cy), |_| fade(Color32::WHITE, a));
-                let pr = r0 * match st.eyes { Eyes::Classic => 0.58, Eyes::Shiny => 0.66, Eyes::Big => 0.62 };
-                let room = r0 - pr;
-                let (px, py) = (cx + (pose.look.x * room * 0.95 + shift * room), cy + pose.look.y * room * 0.8 * open);
-                if open > 0.2 {
-                    blob(p, &oval(px, py, pr, pr.min(r0 * open * 0.96)), m(px, py), |_| fade(hex(0x14142B), a));
-                    if size > 0.7 && open > 0.5 { p.circle_filled(m(px - pr * 0.32, py - pr * 0.36), pr * 0.3 * s, fade(Color32::WHITE, a)); }
-                    if st.eyes != Eyes::Classic && size > 1.2 && open > 0.6 { p.circle_filled(m(px + pr * 0.34, py + pr * 0.36), pr * 0.14 * s, fade(Color32::from_white_alpha(190), a)); }
-                }
-            }
-        }
         _ => {
-            let (mut ew, mut eh) = (if mood == Mood::Attention { 3.1 } else { 2.8 } * e, match mood { Mood::Calm => 1.6, Mood::Attention => 3.8, _ => 3.3 } * e);
+            let (mut ew, mut eh) = (if mood == Mood::Calm { 3.9 } else if mood == Mood::Attention { 3.7 } else { 3.3 } * e, match mood { Mood::Calm => 1.6, Mood::Attention => 4.4, _ => 3.9 } * e);
             if st.eyes != Eyes::Classic { let k = if st.eyes == Eyes::Big { 1.75 } else { 1.35 }; ew *= k; eh = if mood == Mood::Calm { eh * 1.2 } else { ew.max(eh * k * 0.9) }; }
             let shift = if matches!(mood, Mood::Working | Mood::Listening) { (t * TAU / 1.8).sin() * 0.9 * e } else { 0.0 };
             let open = (1.0 - pose.blink).clamp(0.08, 1.0);
             for k in [-1.0f32, 1.0] {
-                let (cx, cy) = (k * (gap / 2.0 + ew / 2.0) + shift + lx, ey + ly);
+                let (cx, cy) = (k * (gap / 2.0 + ew / 2.0) + shift + lx, ey + ly + if mood == Mood::Eating { 0.55 } else { 0.0 });
                 let (hw, hh) = (ew / 2.0, (eh * open).max(0.12) / 2.0);
                 let r = hw.min(hh);
                 let mut v = vec![];
                 for (x, y, st) in [(cx + hw - r, cy + hh - r, 0.0f32), (cx - hw + r, cy + hh - r, 90.0), (cx - hw + r, cy - hh + r, 180.0), (cx + hw - r, cy - hh + r, 270.0)] { for i in 0..=6 { let an = (st + i as f32 * 15.0).to_radians(); v.push(m(x + r * an.cos(), y + r * an.sin())); } }
                 blob(p, &v, m(cx, cy), |_| ink);
                 // reflexo que fica parado enquanto o olho anda: dá profundidade
-                if st.eyes != Eyes::Classic && open > 0.55 { p.circle_filled(m(cx - hw * 0.28 - lx * 0.15, cy - hh * 0.38), ew * 0.17 * s, fade(Color32::WHITE, a)); if size > 1.3 { p.circle_filled(m(cx + hw * 0.32, cy + hh * 0.4), ew * 0.08 * s, fade(Color32::from_white_alpha(170), a)); } }
+                if open > 0.55 && mood != Mood::Calm && size > 0.7 { p.circle_filled(m(cx - hw * 0.28 - lx * 0.15, cy - hh * 0.38), ew * 0.17 * s, fade(Color32::WHITE, a)); if st.eyes != Eyes::Classic && size > 1.3 { p.circle_filled(m(cx + hw * 0.32, cy + hh * 0.4), ew * 0.08 * s, fade(Color32::from_white_alpha(170), a)); } }
             }
             if st.eyes == Eyes::Big { cheeks(p, &m, s, a * 0.8); }
         }
     }
     if mood == Mood::Eating {
-        // boca aberta em cima, pronta para engolir o arquivo
-        let hh = 0.3 + 0.2 * (t * TAU / 0.9).sin().abs();
-        let v: Vec<Pos2> = (0..32).map(|i| { let an = i as f32 / 32.0 * TAU; m(1.6 * an.cos(), -1.2 + hh * an.sin()) }).collect();
-        blob(p, &v, m(0.0, -1.2), |_| fade(INK, a));
+        // boca aberta no alto e, quando ele está grande, a folha descendo para dentro
+        let hh = 0.36 + 0.1 * (t * TAU / 0.9).sin().abs();
+        let v: Vec<Pos2> = (0..36).map(|i| { let an = i as f32 / 36.0 * TAU; m(1.45 * an.cos(), -1.42 + hh * an.sin()) }).collect();
+        blob(p, &v, m(0.0, -1.42), |_| ink);
+        if size >= 1.2 {
+            let k = (t / 1.5).fract(); let y = -3.4 + 2.6 * k * k;
+            let lip = m(0.0, -1.42 + hh * 0.35).y;
+            let pc = p.with_clip_rect(p.clip_rect().with_max_y(lip));
+            let sheet = Rect::from_min_max(m(-0.62, y), m(0.62, y + 1.6));
+            pc.rect_filled(sheet, CornerRadius::same((0.16 * s) as u8), fade(hex(0x9DB4FF), a * (k * 6.0).min(1.0)));
+            for l in 0..3 { let ly = sheet.top() + (0.4 + l as f32 * 0.34) * s; pc.line_segment([pos2(sheet.left() + 0.25 * s, ly), pos2(sheet.right() - if l == 2 { 0.55 } else { 0.25 } * s, ly)], Stroke::new(0.12 * s, fade(hex(0x4A5BA8), a))); }
+        }
     }
     let wear = if size >= 0.6 && mood != Mood::Eating { outfit } else { Outfit::None };
     if wear != Outfit::None { draw_outfit(p, pos2(c.x - w / 2.0, foot - h * ky), s, wear, a); }
@@ -221,7 +186,6 @@ pub fn draw(p: &egui::Painter, center: Pos2, size: f32, mood: Mood, outfit: Outf
         p.text(pos2(c.x + w / 2.0 + 0.6 * s, c.y - h / 2.0 + (0.0 - 1.6 * k) * s), egui::Align2::CENTER_CENTER, "z",
             egui::FontId::new(2.0 * s, egui::FontFamily::Name("bold".into())), fade(Color32::from_rgb(199, 210, 254), a * op));
     }
-    badge(p, pos2(c.x - w / 2.0, c.y - h / 2.0), size.min(1.6) * 1.25, mood, t, a);
 }
 fn cheeks(p: &egui::Painter, m: &impl Fn(f32, f32) -> Pos2, s: f32, a: f32) {
     for k in [-1.0f32, 1.0] { let v: Vec<Pos2> = (0..18).map(|i| { let an = i as f32 / 18.0 * std::f32::consts::TAU; m(k * 1.75 + 0.42 * an.cos(), 0.85 + 0.22 * an.sin()) }).collect(); blob(p, &v, m(k * 1.75, 0.85), |_| fade(hex(0xF7AFC6), a * 0.85)); }
@@ -230,30 +194,6 @@ fn cheeks(p: &egui::Painter, m: &impl Fn(f32, f32) -> Pos2, s: f32, a: f32) {
 
 /// Pede quadros enquanto o mascote anima (para não repintar à toa quando ele está parado).
 pub fn animates(m: Mood) -> bool { matches!(m, Mood::Working | Mood::Attention | Mood::Error | Mood::Listening | Mood::Eating | Mood::Sleep | Mood::Music) }
-
-fn badge(p: &egui::Painter, tl: Pos2, es: f32, mood: Mood, t: f32, a: f32) {
-    let (bg, fg, glyph) = match mood {
-        Mood::Working => (hex(0x378ADD), Color32::WHITE, "dots"), Mood::Attention => (hex(0xEF9F27), hex(0x412402), "!"),
-        Mood::Done => (hex(0x1D9E75), Color32::WHITE, "check"), Mood::Error => (hex(0x7F77DD), Color32::WHITE, "x"),
-        Mood::Music => (hex(0xD4537E), Color32::WHITE, "note"), Mood::Listening => (hex(0xE24B4A), Color32::WHITE, "rec"),
-        _ => return,
-    };
-    if es / 1.25 < 0.9 { return; }
-    let d = 7.0 * es;
-    let c = pos2(tl.x - 2.2 * es + d / 2.0, tl.y - 2.2 * es + d / 2.0);
-    let bw = (0.9 * es).max(1.5);
-    p.circle_filled(c, d / 2.0, fade(Color32::BLACK, a));
-    p.circle_filled(c, d / 2.0 - bw, fade(bg, a));
-    let fg = fade(fg, a);
-    match glyph {
-        "dots" => { let op = 0.35 + 0.65 * (t * std::f32::consts::TAU).sin().abs(); for k in [-1.0f32, 0.0, 1.0] { p.circle_filled(pos2(c.x + k * 1.2 * es, c.y), 0.42 * es, fade(fg, op)); } }
-        "check" => { let u = 4.0 * es / 10.0; let o = pos2(c.x - 2.0 * es, c.y - 2.0 * es); p.add(Shape::line(vec![pos2(o.x + 2.0 * u, o.y + 5.2 * u), pos2(o.x + 4.2 * u, o.y + 7.4 * u), pos2(o.x + 8.0 * u, o.y + 3.0 * u)], Stroke::new(2.0 * u, fg))); }
-        "x" => { let u = 3.6 * es / 10.0; let o = pos2(c.x - 1.8 * es, c.y - 1.8 * es); p.line_segment([pos2(o.x + 2.5 * u, o.y + 2.5 * u), pos2(o.x + 7.5 * u, o.y + 7.5 * u)], Stroke::new(2.0 * u, fg)); p.line_segment([pos2(o.x + 7.5 * u, o.y + 2.5 * u), pos2(o.x + 2.5 * u, o.y + 7.5 * u)], Stroke::new(2.0 * u, fg)); }
-        "note" => { p.text(c, egui::Align2::CENTER_CENTER, "♪", egui::FontId::new(4.4 * es, egui::FontFamily::Name("bold".into())), fg); }
-        "rec" => { let op = 0.3 + 0.7 * (t * std::f32::consts::TAU / 0.9).cos().abs(); p.circle_filled(c, 1.3 * es, fade(Color32::WHITE, op * a)); }
-        g => { p.text(c, egui::Align2::CENTER_CENTER, g, egui::FontId::new(4.4 * es, egui::FontFamily::Name("bold".into())), fg); }
-    }
-}
 
 fn quad(a: Pos2, c: Pos2, b: Pos2, n: usize) -> Vec<Pos2> {
     (0..=n).map(|i| { let t = i as f32 / n as f32; let u = 1.0 - t; pos2(u * u * a.x + 2.0 * u * t * c.x + t * t * b.x, u * u * a.y + 2.0 * u * t * c.y + t * t * b.y) }).collect()

@@ -170,7 +170,7 @@ fn on_event(g: &mut State, name: &str, ev: &Value) {
                 let e0 = if tool == "MultiEdit" { &i["edits"][0] } else { i };
                 for e in i["edits"].as_array().into_iter().flatten().skip(1) { l.plus += lines_of(e["new_string"].as_str().unwrap_or("")); l.minus += lines_of(e["old_string"].as_str().unwrap_or("")); }
                 let (old, new) = match tool { "Write" => ("", i["content"].as_str().unwrap_or("")), "NotebookEdit" => ("", i["new_source"].as_str().unwrap_or("")), _ => (e0["old_string"].as_str().unwrap_or(""), e0["new_string"].as_str().unwrap_or("")) };
-                l.file = base_name(i["file_path"].as_str().or(i["notebook_path"].as_str()).unwrap_or("")).to_uppercase();
+                l.file = base_name(i["file_path"].as_str().or(i["notebook_path"].as_str()).unwrap_or(""));
                 l.removed = clip(first_line(old), 70); l.added = clip(first_line(new), 70);
                 l.plus += lines_of(new); l.minus += lines_of(old); l.stage = l.stage.max(1);
             } else if tool == "Bash" && is_test(i["command"].as_str().unwrap_or("")) { l.stage = l.stage.max(2); }
@@ -295,7 +295,7 @@ mod t {
         on_event(&mut g, "UserPromptSubmit", &json!({"prompt": "\nArruma o login\nmais", "session_id": "a"}));
         assert_eq!(g.live.title, "Arruma o login");
         on_event(&mut g, "PreToolUse", &json!({"tool_name": "Edit", "tool_input": {"file_path": "C:\\x\\app.ts", "old_string": "a\nb", "new_string": "c"}}));
-        assert_eq!((g.live.file.as_str(), g.live.plus, g.live.minus, g.live.stage), ("APP.TS", 1, 2, 1));
+        assert_eq!((g.live.file.as_str(), g.live.plus, g.live.minus, g.live.stage), ("app.ts", 1, 2, 1));
         on_event(&mut g, "Stop", &json!({"session_id": "a"}));
         assert_eq!(g.live.status, Status::Done);
     }

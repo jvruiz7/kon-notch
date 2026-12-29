@@ -6,6 +6,8 @@ use crate::settings::Settings;
 const _ICONS: () = ();
 use crate::icons as ic;
 use crate::tasks::Tasks;
+use crate::glass;
+use crate::theme;
 use crate::weather::{self, Weather};
 use crate::system::{self, SysInfo};
 use crate::clipboard;
@@ -36,11 +38,8 @@ const WIN_W: f32 = 820.0;
 const COMPACT: Vec2 = Vec2::new(168.0, 32.0);
 const COMPACT_MUSIC: Vec2 = Vec2::new(250.0, 36.0);
 const PANEL: Vec2 = Vec2::new(660.0, 278.0);
-const BG: Color32 = Color32::from_rgb(0, 0, 0);
-const CARD: Color32 = Color32::from_rgb(20, 20, 22);
-const DIM: Color32 = Color32::from_rgba_premultiplied(140, 140, 148, 255);
-const DAYS: [&str; 7] = ["DOM", "SEG", "TER", "QUA", "QUI", "SEX", "SÁB"];
-const MONTHS: [&str; 12] = ["JAN", "FEV", "MAR", "ABR", "MAI", "JUN", "JUL", "AGO", "SET", "OUT", "NOV", "DEZ"];
+const DAYS: [&str; 7] = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
+const MONTHS: [&str; 12] = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum View { Compact, Panel, Perm, Sheet, Ask, Translate, TextAct, Remind, Ocr, Drop }
@@ -51,24 +50,24 @@ enum Page { Sleep, Lock, Home, Quick, Water, Claude, Files, Clip, Music, Weather
 impl Page {
     fn id(self) -> &'static str { match self { Page::Home => "home", Page::Music => "music", Page::Weather => "weather", Page::Focus => "focus", Page::Todo => "todo", Page::Clip => "clip", Page::Files => "files", Page::Claude => "claude", Page::Quick => "quick", Page::Water => "water", Page::Sleep => "sleep", Page::Lock => "lock", Page::System => "system", Page::Settings => "settings" } }
     fn from(s: &str) -> Page { match s { "music" => Page::Music, "weather" => Page::Weather, "focus" => Page::Focus, "todo" => Page::Todo, "clip" => Page::Clip, "files" => Page::Files, "claude" => Page::Claude, "quick" => Page::Quick, "water" => Page::Water, "sleep" => Page::Sleep, "lock" => Page::Lock, "system" => Page::System, _ => Page::Home } }
-    fn label(self) -> &'static str { match self { Page::Home => "INÍCIO", Page::Music => "MÚSICA", Page::Weather => "CLIMA", Page::Focus => "FOCO", Page::Todo => "TAREFAS", Page::Clip => "CLIPS", Page::Files => "ARQUIVOS", Page::Claude => "CLAUDE", Page::Quick => "ATALHOS", Page::Water => "ÁGUA", Page::Sleep => "DESCANSO", Page::Lock => "TRAVAR", Page::System => "SISTEMA", Page::Settings => "AJUSTES" } }
+    fn label(self) -> &'static str { match self { Page::Home => "Início", Page::Music => "Música", Page::Weather => "Clima", Page::Focus => "Foco", Page::Todo => "Tarefas", Page::Clip => "Copiados", Page::Files => "Arquivos", Page::Claude => "Claude", Page::Quick => "Atalhos", Page::Water => "Água", Page::Sleep => "Descanso", Page::Lock => "Travar", Page::System => "Sistema", Page::Settings => "Ajustes" } }
     fn name(self) -> &'static str { match self { Page::Home => "Início", Page::Music => "Música", Page::Weather => "Clima", Page::Focus => "Foco", Page::Todo => "Tarefas", Page::Clip => "Área de transferência", Page::Files => "Arquivos", Page::Claude => "Claude Code", Page::Quick => "Atalhos", Page::Water => "Água", Page::Sleep => "Descanso", Page::Lock => "Travar e privacidade", Page::System => "Sistema", Page::Settings => "Ajustes" } }
     fn icon(self) -> char { match self { Page::Home => ic::LAYOUT_GRID, Page::Music => ic::MUSIC_2, Page::Weather => ic::CLOUD_SUN, Page::Focus => ic::TIMER, Page::Todo => ic::LIST_TODO, Page::Clip => ic::CLIPBOARD_LIST, Page::Files => ic::FOLDER_OPEN, Page::Claude => ic::ASTERISK, Page::Quick => ic::ZAP, Page::Water => ic::GLASS_WATER, Page::Sleep => ic::MOON, Page::Lock => ic::LOCK_OPEN, Page::System => ic::CPU, Page::Settings => ic::SETTINGS } }
     /// cor do ícone "ligado" (mesmas do Kon atual)
     fn color(self) -> Color32 { match self { Page::Music => Color32::from_rgb(244, 114, 182), Page::Weather => Color32::from_rgb(56, 189, 248), Page::Focus => Color32::from_rgb(255, 107, 91), Page::Todo => Color32::from_rgb(163, 230, 53), _ => Color32::from_rgb(251, 146, 60) } }
 }
 
-/// Mola criticamente amortecida: movimento suave, sem passar do ponto.
+/// Mola quase crítica: abre rápido e assenta com um respiro mínimo.
 #[derive(Clone, Copy)]
 struct Spring { v: f32, vel: f32 }
 impl Spring {
     fn new(v: f32) -> Self { Spring { v, vel: 0.0 } }
     fn step(&mut self, target: f32, dt: f32, stiffness: f32) -> bool {
-        let w = stiffness; // frequência
-        let x = self.v - target;
-        let a = -w * w * x - 2.0 * w * self.vel;
-        self.vel += a * dt;
-        self.v += self.vel * dt;
+        if calm() { self.v = target; self.vel = 0.0; return false; }
+        // passos curtos: num quadro atrasado (PC ocupado) a mola não explode
+        let (w, n) = (stiffness, (dt / 0.008).ceil().max(1.0));
+        let h = dt / n;
+        for _ in 0..n as u32 { let a = -w * w * (self.v - target) - 2.0 * theme::DAMP * w * self.vel; self.vel += a * h; self.v += self.vel * h; }
         if (self.v - target).abs() < 0.3 && self.vel.abs() < 2.0 { self.v = target; self.vel = 0.0; false } else { true }
     }
 }
@@ -202,6 +201,7 @@ pub struct KonApp {
     grabbed: Arc<Mutex<Option<TextAct>>>,
     report_job: Arc<Mutex<Option<Result<(String, Option<std::path::PathBuf>), String>>>>,
     clip_q: Option<String>,
+    glass: glass::Shared, glass_tex: Option<(u64, egui::TextureHandle)>, glass_uv: [f32; 4],
     look: Vec2, squash: Spring, hop_at: Option<Instant>, pokes: (u32, Option<Instant>), glance_at: Instant, glance: Vec2, last_view: View,
 }
 
@@ -227,6 +227,7 @@ impl KonApp {
         spawn_cursor_watch(cc.egui_ctx.clone(), hit.clone());
         let mins = settings.focus_minutes.clamp(1, 60);
         style_tooltips(&cc.egui_ctx);
+        CALM.store(crate::platform::reduced_motion(), Ordering::Relaxed);
         // o Kon fechou no meio de um Foco (queda de energia, reinício): devolve o Não incomodar do Windows
         let mut settings = settings;
         if let Some(p) = settings.dnd_saved.take() { crate::platform::dnd_set(p); settings.save(); }
@@ -249,6 +250,7 @@ impl KonApp {
             toast_err_in: false, page_seen: Page::Home, page_at: Instant::now() - Duration::from_secs(1),
             ask_scroll: 0.0, ask_follow: true, tr_scroll: 0.0, ta_scroll: 0.0, todo_scroll: 0.0, quick_scroll: 0.0, perm_prev: None, ask_focused: false, ask_blur: None,
             grabbed: Arc::new(Mutex::new(None)), report_job: Arc::new(Mutex::new(None)), clip_q: None,
+            glass: { let c = cc.egui_ctx.clone(); glass::start(move || c.request_repaint()) }, glass_tex: None, glass_uv: [0.0; 4],
             look: Vec2::ZERO, squash: Spring::new(0.0), hop_at: None, pokes: (0, None), glance_at: Instant::now() + Duration::from_secs(4), glance: Vec2::ZERO, last_view: View::Compact,
         };
         app.fg = start_fg_watch(cc.egui_ctx.clone(), app.claude.clone());
@@ -517,8 +519,8 @@ impl eframe::App for KonApp {
         // ── animação do tamanho ──
         if std::env::var("KON_DEBUG").is_ok() { let v = format!("{:?}/{}", self.view, self.page.id()); if v != self.dbg_last { eprintln!("view={v}"); self.dbg_last = v; } }
         let target = self.target_size(&m);
-        let a = self.w.step(target.x, dt, 22.0);
-        let b = self.h.step(target.y, dt, 22.0);
+        let a = self.w.step(target.x, dt, theme::SPRING);
+        let b = self.h.step(target.y, dt, theme::SPRING);
         let animating = a || b;
 
         // ── desenho ──
@@ -683,7 +685,8 @@ impl KonApp {
         let p = ui.painter().clone();
         // troca de página: o conteúdo entra subindo de leve (160 ms)
         if self.page_seen != self.page { self.page_seen = self.page; self.page_at = Instant::now(); self.todo_scroll = 0.0; }
-        let e = (self.page_at.elapsed().as_secs_f32() / 0.16).clamp(0.0, 1.0);
+        let e = (self.page_at.elapsed().as_secs_f32() / theme::PAGE_IN).clamp(0.0, 1.0);
+        let e = if calm() { 1.0 } else { e };
         let e = 1.0 - (1.0 - e).powi(3);
         if e < 1.0 { ui.ctx().request_repaint(); }
         let (nav_alpha, alpha, dy) = (alpha, alpha * e, (1.0 - e) * 7.0);
@@ -703,16 +706,16 @@ impl KonApp {
             self.nav(ui, Rect::from_min_max(pos2(r.left() + 16.0, r.bottom() - 46.0), pos2(r.right() - 16.0, r.bottom())), nav_alpha);
             return;
         }
-        let date = format!("{} {:02} {}", DAYS[now.weekday().num_days_from_sunday() as usize], now.day(), MONTHS[now.month0() as usize]);
-        // data e temperatura: 11 px seminegrito com espaçamento de 0,08em (tracking do Kon atual)
-        let dw = spaced(ui, &p, pos2(r.left() + 20.0, hy), &date, 11.0, 0.88, fade(Color32::from_white_alpha(130), alpha));
-        let temp = self.weather.lock().unwrap().as_ref().map_or("–°".to_string(), |w| format!("{}°", w.temp));
-        spaced(ui, &p, pos2(r.left() + 20.0 + dw + 6.0, hy), &temp, 11.0, 0.88, fade(Color32::WHITE, alpha));
-        let clock = format!("{:02}:{:02}", now.hour(), now.minute());
-        p.text(pos2(r.right() - 20.0, hy), Align2::RIGHT_CENTER, &clock, FontId::proportional(12.0), fade(Color32::from_white_alpha(230), alpha));
+        let date = format!("{}, {} {}", DAYS[now.weekday().num_days_from_sunday() as usize], now.day(), MONTHS[now.month0() as usize]);
+        p.text(pos2(r.left() + 22.0, hy), Align2::LEFT_CENTER, &date, FontId::proportional(12.0), fade(theme::INK2, alpha));
+        let home = self.page == Page::Home;
+        let temp = self.weather.lock().unwrap().as_ref().map_or(String::new(), |w| format!("{}°", w.temp));
+        // no Início o relógio é o grande; nas outras páginas ele fica aqui em cima
+        let clock = if home { self.weather.lock().unwrap().as_ref().map_or(String::new(), |w| format!("{temp} · {}", w.city)) } else { p.text(pos2(r.left() + 22.0 + text_w(ui, &date, 12.0) + 8.0, hy), Align2::LEFT_CENTER, &temp, bold(12.0), fade(theme::INK, alpha)); format!("{:02}:{:02}", now.hour(), now.minute()) };
+        p.text(pos2(r.right() - 22.0, hy), Align2::RIGHT_CENTER, &clock, FontId::proportional(12.0), fade(if home { theme::INK2 } else { theme::INK }, alpha));
         // microfone e câmera em uso (laranja e verde, como no Kon atual)
         let iu = self.inuse.lock().unwrap().clone();
-        let mut ix = r.right() - 20.0 - text_w(ui, &clock, 12.0) - 8.0;
+        let mut ix = r.right() - 22.0 - text_w(ui, &clock, 12.0) - 10.0;
         for (names, icon, col, tip) in [(&iu.cam, ic::CAMERA, Color32::from_rgb(110, 231, 183), "Câmera em uso"), (&iu.mic, ic::MIC, Color32::from_rgb(253, 186, 116), "Microfone em uso")] {
             if names.is_empty() { continue; }
             let t = names.iter().take(2).cloned().collect::<Vec<_>>().join(", ");
@@ -724,7 +727,7 @@ impl KonApp {
             ix -= tw + 26.0;
         }
         let pm = self.panel_mood(m);
-        self.tofu(ui, pos2(r.center().x, hy + 1.0), 0.82, pm, blink, alpha);
+        if !home { self.tofu(ui, pos2(r.center().x, hy + 1.0), 0.82, pm, blink, alpha); }
 
         let body = Rect::from_min_max(pos2(r.left() + 16.0, r.top() + 42.0), pos2(r.right() - 16.0, r.bottom() - 46.0));
         let base = body; let body = body.translate(vec2(0.0, dy));
@@ -758,7 +761,7 @@ impl KonApp {
                 let msg = &ellipsize_w(ui, msg, 11.5, r.width() - 90.0);
                 let w = text_w(ui, msg, 11.5) + 46.0;
                 let tr = Rect::from_center_size(pos2(r.center().x, body.bottom() - 16.0), vec2(w, 26.0));
-                p.rect_filled(tr, CornerRadius::same(13), fade(Color32::from_rgb(28, 28, 30), a));
+                p.rect_filled(tr, CornerRadius::same(13), fade(Color32::from_rgb(34, 35, 48), a));
                 p.rect_stroke(tr, CornerRadius::same(13), Stroke::new(1.0_f32, fade(Color32::from_white_alpha(25), a)), egui::StrokeKind::Inside);
                 p.text(pos2(tr.left() + 14.0, tr.center().y), Align2::LEFT_CENTER, if self.toast_err_in { ic::ALERT_TRIANGLE } else { ic::CHECK }, icon_font(12.0), fade(if self.toast_err_in { Color32::from_rgb(252, 211, 77) } else { Color32::from_rgb(74, 222, 128) }, a));
                 p.text(pos2(tr.left() + 30.0, tr.center().y), Align2::LEFT_CENTER, msg.as_str(), bold(11.5), fade(Color32::WHITE, a));
@@ -786,9 +789,9 @@ impl KonApp {
             let p = ui.painter();
             if active { p.rect_filled(rr, CornerRadius::same(14), fade(Color32::from_white_alpha(38), alpha)); }
             let icon = if pg == Page::Lock && me.settings.locked { ic::LOCK } else { pg.icon() };
-            let col = if active { Color32::WHITE } else if let Some(c) = on { c } else if resp.hovered() { Color32::from_white_alpha(170) } else { Color32::from_white_alpha(122) };
+            let col = if active { Color32::WHITE } else if let Some(c) = on { c } else if resp.hovered() { Color32::from_white_alpha(170) } else { Color32::from_white_alpha(158) };
             p.text(pos2(rr.left() + 14.5, rr.center().y), Align2::CENTER_CENTER, icon, icon_font(13.0), fade(col, alpha));
-            if active { spaced(ui, &ui.painter().clone(), pos2(rr.left() + 27.0, rr.center().y), pg.label(), 10.5, 1.05, fade(Color32::WHITE, alpha)); }
+            if active { ui.painter().text(pos2(rr.left() + 27.0, rr.center().y), Align2::LEFT_CENTER, pg.label(), bold(12.0), fade(Color32::WHITE, alpha)); }
             if resp.clicked() { me.adding = None; if matches!(pg, Page::Sleep | Page::Lock) { me.page = pg; } else { me.set_page(pg); } }
             *x += w + 2.0;
         };
@@ -890,7 +893,7 @@ impl KonApp {
         }
         let maxw = rx - 8.0 - x;
         p.text(pos2(x, cy - 9.0), Align2::LEFT_CENTER, ellipsize_w(ui, &title, 13.5, maxw), bold(13.5), Color32::WHITE);
-        p.text(pos2(x, cy + 9.0), Align2::LEFT_CENTER, ellipsize_w(ui, &sub, 11.0, maxw), FontId::proportional(11.0), Color32::from_white_alpha(140));
+        p.text(pos2(x, cy + 9.0), Align2::LEFT_CENTER, ellipsize_w(ui, &sub, 11.0, maxw), FontId::proportional(11.0), Color32::from_white_alpha(172));
         match kind {
             "key" if primary || secondary => {
                 let prov = self.clips.lock().unwrap().key_offer.take().unwrap_or_default();
@@ -975,7 +978,8 @@ impl KonApp {
             else if !l.note.is_empty() || self.view == View::Perm || self.view == View::Remind || (self.view == View::Ask && askst.error.as_ref().map_or(false, |e| e.0 == "NO_KEY")) { Some(Color32::from_rgba_unmultiplied(239, 159, 39, 140)) }
             else if self.success() || (self.view == View::Compact && claude_recent) { Some(Color32::from_rgba_unmultiplied(29, 158, 117, 128)) } else { None };
         let accent = ACCENTS.iter().find(|a| a.0 == self.settings.accent).map_or(ACCENTS[0].2, |a| a.2);
-        IslandLook { docked: !self.floating(), tone, accent, glow: self.settings.glow, processing, t: ui.input(|i| i.time) as f32 }
+        let glass = if self.settings.finish == "preto" { None } else { self.glass_tex.as_ref().map(|t| (t.1.id(), self.glass_uv)) };
+        IslandLook { glass, docked: !self.floating(), tone, accent, glow: self.settings.glow, processing, t: ui.input(|i| i.time) as f32 }
     }
 
     /// Toca um som do Kon (respeita "Sons" e o Não incomodar, como o original).
@@ -991,12 +995,12 @@ impl KonApp {
     fn update_ready(&self) -> bool { matches!(self.upd.lock().unwrap().st, updater::St::Ready(_)) }
     fn update_status_text(&self) -> (String, Color32) {
         match self.upd.lock().unwrap().st.clone() {
-            updater::St::Checking => ("Procurando…".into(), Color32::from_white_alpha(122)),
-            updater::St::Downloading(p) => (format!("Baixando a versão nova · {p}%"), Color32::from_white_alpha(122)),
+            updater::St::Checking => ("Procurando…".into(), Color32::from_white_alpha(158)),
+            updater::St::Downloading(p) => (format!("Baixando a versão nova · {p}%"), Color32::from_white_alpha(158)),
             updater::St::Ready(v) => (format!("Kon {v} pronto para instalar"), Color32::from_rgb(110, 231, 183)),
-            updater::St::Latest => ("Você tem a versão mais nova".into(), Color32::from_white_alpha(122)),
+            updater::St::Latest => ("Você tem a versão mais nova".into(), Color32::from_white_alpha(158)),
             updater::St::Error(e) => (format!("Erro: {e}"), Color32::from_rgba_unmultiplied(252, 211, 77, 204)),
-            updater::St::Idle => ("Procura sozinho ao abrir e a cada 4 h".into(), Color32::from_white_alpha(122)),
+            updater::St::Idle => ("Procura sozinho ao abrir e a cada 4 h".into(), Color32::from_white_alpha(158)),
         }
     }
     fn check_update(&mut self, force: bool) { let c = self.cal_ctx.clone(); updater::check(&self.upd, force, move || c.request_repaint()); }
@@ -1006,20 +1010,20 @@ impl KonApp {
     fn finish_onboarding(&mut self) {
         self.settings.onboarded = true; self.settings.save();
         self.view = View::Compact; self.sheet_tab = 0;
-        self.toast(if self.settings.open_mode == "click" { "Tudo pronto · clique no notch para abrir" } else { "Tudo pronto · passe o mouse no notch" });
+        self.toast(if self.settings.open_mode == "click" { "Tudo pronto · clique na ilha para abrir" } else { "Tudo pronto · passe o mouse na ilha" });
     }
 
     fn draw_welcome(&mut self, ui: &mut egui::Ui, area: Rect, alpha: f32) {
         let p = ui.painter().clone();
         let dim = |a: u8| fade(Color32::from_white_alpha(a), alpha);
-        const STEPS: [(&str, &str); 3] = [("Escolha sua IA", "Gemini pesquisa na web; Claude é ótimo para texto e código. Dá para pular e configurar depois."), ("Conecte o Claude Code", "O Kon mostra o progresso, deixa você aprovar pedidos pelo notch e acompanha seu uso."), ("O que mostrar", "Escolha as páginas e como o notch abre. Tudo pode mudar depois em Ajustes.")];
+        const STEPS: [(&str, &str); 3] = [("Escolha sua IA", "Gemini pesquisa na web; Claude é ótimo para texto e código. Dá para pular e configurar depois."), ("Conecte o Claude Code", "O Kon mostra o progresso, deixa você aprovar pedidos pela ilha e acompanha seu uso."), ("O que mostrar", "Escolha as páginas e como a ilha abre. Tudo pode mudar depois em Ajustes.")];
         let st = self.ob_step as usize;
         let mood = [Mood::Idle, Mood::Working, Mood::Done][st];
         self.tofu(ui, pos2(area.left() + 18.0, area.top() + 26.0), 1.4, mood, false, alpha);
         let tx = area.left() + 36.0 + 12.0;
-        spaced(ui, &p, pos2(tx, area.top() + 7.0), &format!("PASSO {} DE 3", st + 1), 10.5, 1.05, dim(122));
+        spaced(ui, &p, pos2(tx, area.top() + 7.0), &format!("PASSO {} DE 3", st + 1), 10.5, 1.05, dim(158));
         p.text(pos2(tx, area.top() + 22.0), Align2::LEFT_CENTER, STEPS[st].0, bold(15.0), dim(255));
-        let mut job = egui::text::LayoutJob::single_section(STEPS[st].1.into(), egui::TextFormat { font_id: FontId::proportional(11.5), color: dim(128), line_height: Some(15.0), ..Default::default() });
+        let mut job = egui::text::LayoutJob::single_section(STEPS[st].1.into(), egui::TextFormat { font_id: FontId::proportional(11.5), color: dim(165), line_height: Some(15.0), ..Default::default() });
         job.wrap.max_width = area.right() - tx;
         let g = ui.fonts_mut(|f| f.layout_job(job));
         let gh = g.size().y;
@@ -1058,15 +1062,15 @@ impl KonApp {
                     self.key_in[k].clear();
                 }
                 y += 40.0;
-                p.text(pos2(area.left(), y), Align2::LEFT_CENTER, "A chave fica criptografada pelo Windows, só neste computador.", FontId::proportional(10.0), dim(122));
+                p.text(pos2(area.left(), y), Align2::LEFT_CENTER, "A chave fica criptografada pelo Windows, só neste computador.", FontId::proportional(10.0), dim(158));
             }
             1 => {
-                for (icon, t, d) in [(ic::ASTERISK, "Ao vivo no notch", "lendo, editando, testando, concluído"), (ic::SHIELD_CHECK, "Aprovar pelo notch", "Negar, Permitir ou Sempre, sem trocar de janela"), (ic::SPARKLES, "Seu uso", "janela de 5 h, tokens do dia e da semana")] {
+                for (icon, t, d) in [(ic::ASTERISK, "Ao vivo na ilha", "lendo, editando, testando, concluído"), (ic::SHIELD_CHECK, "Aprovar pela ilha", "Negar, Permitir ou Sempre, sem trocar de janela"), (ic::SPARKLES, "Seu uso", "janela de 5 h, tokens do dia e da semana")] {
                     let rr = Rect::from_min_size(pos2(area.left(), y), vec2(w, 40.0));
                     p.rect_filled(rr, CornerRadius::same(12), dim(10));
                     p.text(pos2(rr.left() + 10.0 + 7.0, rr.center().y), Align2::CENTER_CENTER, icon, icon_font(14.0), fade(Color32::from_rgb(216, 180, 254), alpha));
                     p.text(pos2(rr.left() + 34.0, rr.center().y - 7.0), Align2::LEFT_CENTER, t, FontId::proportional(12.0), dim(255));
-                    p.text(pos2(rr.left() + 34.0, rr.center().y + 8.0), Align2::LEFT_CENTER, d, FontId::proportional(10.0), dim(122));
+                    p.text(pos2(rr.left() + 34.0, rr.center().y + 8.0), Align2::LEFT_CENTER, d, FontId::proportional(10.0), dim(158));
                     y += 40.0 + 10.0;
                 }
                 let lbl = if self.hooks_on { "Conectado" } else { "Conectar o Claude Code" };
@@ -1079,7 +1083,7 @@ impl KonApp {
                 p.text(pos2(bx, br.center().y), Align2::LEFT_CENTER, lbl, FontId::proportional(11.5), if self.hooks_on { dim(217) } else { fade(Color32::from_rgb(243, 232, 255), alpha) });
                 if brsp.clicked() { let r = if self.hooks_on { claude::uninstall_hooks() } else { claude::install_hooks() }; self.hooks_err = r.err(); self.hooks_on = claude::hooks_state().0; }
                 let msg = self.hooks_err.clone().unwrap_or_else(|| "Adiciona hooks em ~/.claude/settings.json (com backup)".into());
-                p.text(pos2(br.right() + 8.0, br.center().y), Align2::LEFT_CENTER, ellipsize_w(ui, &msg, 10.0, area.right() - br.right() - 8.0), FontId::proportional(10.0), dim(122));
+                p.text(pos2(br.right() + 8.0, br.center().y), Align2::LEFT_CENTER, ellipsize_w(ui, &msg, 10.0, area.right() - br.right() - 8.0), FontId::proportional(10.0), dim(158));
             }
             _ => {
                 let ids = self.page_ids();
@@ -1131,10 +1135,10 @@ impl KonApp {
             p.rect_stroke(tr, CornerRadius::same(12), Stroke::new(1.0_f32, if resp.has_focus() { fade(Color32::from_rgba_unmultiplied(129, 140, 248, 153), alpha) } else { dim(20) }), egui::StrokeKind::Inside);
             let rr = Rect::from_min_size(pos2(area.left(), tr.bottom() + 10.0), vec2(area.width(), 36.0));
             p.rect_filled(rr, CornerRadius::same(12), dim(10));
-            p.text(pos2(rr.left() + 10.0 + 6.5, rr.center().y), Align2::CENTER_CENTER, ic::CAMERA, icon_font(13.0), dim(128));
+            p.text(pos2(rr.left() + 10.0 + 6.5, rr.center().y), Align2::CENTER_CENTER, ic::CAMERA, icon_font(13.0), dim(165));
             p.text(pos2(rr.left() + 32.0, rr.center().y), Align2::LEFT_CENTER, "Incluir um print da tela", FontId::proportional(11.5), dim(255));
             if toggle_c(ui, &p, pos2(rr.right() - 10.0 - 19.0, rr.center().y), self.report_shot, alpha, Color32::from_rgb(16, 185, 129)).clicked() { self.report_shot = !self.report_shot; }
-            let mut job = egui::text::LayoutJob::single_section("O relatório leva a versão, os registros de erro e seus ajustes, sem chaves de API, sem o link da agenda e sem o conteúdo dos seus arquivos ou da área de transferência.".into(), egui::TextFormat { font_id: FontId::proportional(10.5), color: dim(122), line_height: Some(14.0), ..Default::default() });
+            let mut job = egui::text::LayoutJob::single_section("O relatório leva a versão, os registros de erro e seus ajustes, sem chaves de API, sem o link da agenda e sem o conteúdo dos seus arquivos ou da área de transferência.".into(), egui::TextFormat { font_id: FontId::proportional(10.5), color: dim(158), line_height: Some(14.0), ..Default::default() });
             job.wrap.max_width = area.width();
             let g = ui.fonts_mut(|f| f.layout_job(job));
             p.galley(pos2(area.left(), rr.bottom() + 10.0), g, Color32::WHITE);
@@ -1157,8 +1161,8 @@ impl KonApp {
             let (url, zip) = self.report_result.clone().unwrap_or_default();
             self.tofu(ui, pos2(area.left() + 17.0, area.top() + 20.0), 1.3, Mood::Done, false, alpha);
             p.text(pos2(area.left() + 46.0, area.top() + 12.0), Align2::LEFT_CENTER, "Relatório pronto", bold(14.0), dim(255));
-            p.text(pos2(area.left() + 46.0, area.top() + 30.0), Align2::LEFT_CENTER, if zip.is_some() { "Salvei o arquivo .zip na sua Área de Trabalho." } else { "Abra a página para enviar." }, FontId::proportional(11.5), dim(128));
-            let mut job = egui::text::LayoutJob::single_section("Abra a página no GitHub, arraste o arquivo para lá e clique em Submit new issue. Também pode mandar o arquivo direto no chat.".into(), egui::TextFormat { font_id: FontId::proportional(11.5), color: dim(153), line_height: Some(15.0), ..Default::default() });
+            p.text(pos2(area.left() + 46.0, area.top() + 30.0), Align2::LEFT_CENTER, if zip.is_some() { "Salvei o arquivo .zip na sua Área de Trabalho." } else { "Abra a página para enviar." }, FontId::proportional(11.5), dim(165));
+            let mut job = egui::text::LayoutJob::single_section("Abra a página no GitHub, arraste o arquivo para lá e clique em Submit new issue. Também pode mandar o arquivo direto no chat.".into(), egui::TextFormat { font_id: FontId::proportional(11.5), color: dim(185), line_height: Some(15.0), ..Default::default() });
             job.wrap.max_width = area.width();
             let g = ui.fonts_mut(|f| f.layout_job(job));
             p.galley(pos2(area.left(), area.top() + 54.0), g, Color32::WHITE);
@@ -1284,13 +1288,13 @@ impl KonApp {
         let enter = resp.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift);
         if enter && t.text.ends_with('\n') && !before.ends_with('\n') { t.text.pop(); }
         if t.text != before { changed = true; }
-        p.text(pos2(a.right() - 10.0, a.bottom() - 10.0), Align2::RIGHT_CENTER, format!("{}/800", t.text.chars().count()), FontId::monospace(10.0), Color32::from_white_alpha(122));
+        p.text(pos2(a.right() - 10.0, a.bottom() - 10.0), Align2::RIGHT_CENTER, format!("{}/800", t.text.chars().count()), FontId::monospace(10.0), Color32::from_white_alpha(158));
         if changed || enter { t.edited = Some(if enter { Instant::now() - Duration::from_millis(600) } else { Instant::now() }); t.status = if t.text.trim().is_empty() { 0 } else { 1 }; }
         let (status, out, engine) = (t.status, t.out.clone(), t.engine.clone());
         { let mut g = self.tr.lock().unwrap(); g.text = t.text.clone(); g.src = t.src.clone(); g.tgt = t.tgt.clone(); if changed || enter { g.edited = t.edited; g.status = t.status; } }
         let ob = b.shrink(12.0);
         match status {
-            1 => { let dots = ".".repeat(1 + ((ui.input(|i| i.time) * 3.0) as usize % 3)); p.text(ob.left_top(), Align2::LEFT_TOP, format!("Traduzindo{dots}"), FontId::proportional(13.0), Color32::from_white_alpha(130)); ui.ctx().request_repaint_after(Duration::from_millis(150)); }
+            1 => { let dots = ".".repeat(1 + ((ui.input(|i| i.time) * 3.0) as usize % 3)); p.text(ob.left_top(), Align2::LEFT_TOP, format!("Traduzindo{dots}"), FontId::proportional(13.0), Color32::from_white_alpha(165)); ui.ctx().request_repaint_after(Duration::from_millis(150)); }
             2 | 3 => {
                 let col = if status == 3 { Color32::from_rgba_unmultiplied(253, 230, 138, 230) } else { Color32::WHITE };
                 let mut job = egui::text::LayoutJob::single_section(out.clone().unwrap_or_default(), egui::TextFormat { font_id: FontId::proportional(13.0), color: col, line_height: Some(19.0), ..Default::default() });
@@ -1304,7 +1308,7 @@ impl KonApp {
                     let cr = Rect::from_min_size(pos2(b.right() - 76.0, b.bottom() - 30.0), vec2(68.0, 24.0));
                     let rsp = ui.interact(cr, ui.id().with("trcopy"), Sense::click());
                     p.rect_filled(cr, CornerRadius::same(6), if rsp.hovered() { Color32::from_white_alpha(25) } else { Color32::from_black_alpha(102) });
-                    p.text(pos2(cr.left() + 12.0, cr.center().y), Align2::LEFT_CENTER, if copied { ic::CHECK } else { ic::COPY }, icon_font(11.0), if copied { Color32::from_rgb(52, 211, 153) } else { Color32::from_white_alpha(153) });
+                    p.text(pos2(cr.left() + 12.0, cr.center().y), Align2::LEFT_CENTER, if copied { ic::CHECK } else { ic::COPY }, icon_font(11.0), if copied { Color32::from_rgb(52, 211, 153) } else { Color32::from_white_alpha(185) });
                     p.text(pos2(cr.left() + 27.0, cr.center().y), Align2::LEFT_CENTER, "Copiar", FontId::proportional(11.0), Color32::from_white_alpha(if rsp.hovered() { 255 } else { 153 }));
                     if rsp.clicked() { ui.ctx().copy_text(out.unwrap_or_default()); self.copied_at = Some(Instant::now()); }
                     if copied { ui.ctx().request_repaint_after(Duration::from_millis(300)); }
@@ -1313,7 +1317,7 @@ impl KonApp {
             _ => { p.text(ob.left_top(), Align2::LEFT_TOP, "Tradução", FontId::proportional(13.0), Color32::from_white_alpha(64)); }
         }
         let foot = if status == 2 { if engine == "local" { "Tradução local (offline)".to_string() } else { format!("Traduzido por {engine}") } } else { "Enter traduz · Shift+Enter nova linha · Esc fecha".into() };
-        p.text(pos2(r.center().x, r.bottom() - 17.0), Align2::CENTER_CENTER, foot, FontId::proportional(11.0), Color32::from_white_alpha(130));
+        p.text(pos2(r.center().x, r.bottom() - 17.0), Align2::CENTER_CENTER, foot, FontId::proportional(11.0), Color32::from_white_alpha(165));
     }
 
     /// Ctrl+Alt+R: copia o texto selecionado no programa da frente (sem tirar o foco dele), devolve a sua
@@ -1359,7 +1363,7 @@ impl KonApp {
         p.text(pos2(tx, hy - 7.0), Align2::LEFT_CENTER, "Texto selecionado", bold(12.5), Color32::WHITE);
         let one = t.text.split_whitespace().collect::<Vec<_>>().join(" ");
         let one = if self.settings.privacy { mask(&one) } else { one };
-        p.text(pos2(tx, hy + 8.0), Align2::LEFT_CENTER, ellipsize_w(ui, &one, 11.0, xr.left() - tx - 8.0), FontId::proportional(11.0), Color32::from_white_alpha(130));
+        p.text(pos2(tx, hy + 8.0), Align2::LEFT_CENTER, ellipsize_w(ui, &one, 11.0, xr.left() - tx - 8.0), FontId::proportional(11.0), Color32::from_white_alpha(165));
         // ações
         let mut x = inner.left(); let ay = inner.top() + 30.0 + 8.0 + 13.0;
         let mut run: Option<usize> = None;
@@ -1398,7 +1402,7 @@ impl KonApp {
         let ry = ay + 13.0 + 10.0;
         if t.status == 1 {
             let dots = ".".repeat(1 + ((ui.input(|i| i.time) * 3.0) as usize % 3));
-            p.text(pos2(inner.left(), ry + 8.0), Align2::LEFT_CENTER, format!("Escrevendo{dots}"), FontId::proportional(12.0), Color32::from_white_alpha(130));
+            p.text(pos2(inner.left(), ry + 8.0), Align2::LEFT_CENTER, format!("Escrevendo{dots}"), FontId::proportional(12.0), Color32::from_white_alpha(165));
             ui.ctx().request_repaint_after(Duration::from_millis(150));
         }
         if t.status >= 2 {
@@ -1477,7 +1481,7 @@ impl KonApp {
             reminders::save(&self.rems);
             let mut g = self.ask.lock().unwrap();
             let n = g.id + 1;
-            *g = ai::Ask { id: n, phase: ai::Phase::Done, question: q, answer: format!("Combinado: {} eu te aviso no notch.\n{text}", reminders::describe(at, chrono::Local::now())), history: g.history.clone(), ..Default::default() };
+            *g = ai::Ask { id: n, phase: ai::Phase::Done, question: q, answer: format!("Combinado: {} eu te aviso na ilha.\n{text}", reminders::describe(at, chrono::Local::now())), history: g.history.clone(), ..Default::default() };
             return;
         }
         let req = self.ask_req();
@@ -1618,13 +1622,13 @@ impl KonApp {
             let zr = Rect::from_min_size(pos2(zx + i as f32 * (zw + 8.0), inner.top()), vec2(zw, inner.height()));
             self.drop_rects[i] = zr;
             let on = self.drop_zone as usize == i;
-            if on { p.rect_filled(zr, CornerRadius::same(16), fade(*bg, a)); }
+            if on { p.rect_filled(zr, CornerRadius::same(theme::R_CARD), fade(*bg, a)); }
             dashed_rr(&p, zr.shrink(1.0), 15.0, fade(if on { *border } else { Color32::from_white_alpha(38) }, a));
             dashed_rr(&p, zr.shrink(1.6), 14.4, fade(if on { *border } else { Color32::from_white_alpha(38) }, a));
             let c = zr.center();
-            p.text(pos2(c.x, c.y - 17.0), Align2::CENTER_CENTER, *icon, icon_font(17.0), fade(if on { *fg } else { Color32::from_white_alpha(128) }, a));
+            p.text(pos2(c.x, c.y - 17.0), Align2::CENTER_CENTER, *icon, icon_font(17.0), fade(if on { *fg } else { Color32::from_white_alpha(165) }, a));
             p.text(pos2(c.x, c.y + 3.0), Align2::CENTER_CENTER, *label, bold(12.0), fade(Color32::WHITE, a));
-            let mut job = egui::text::LayoutJob::single_section(sub.clone(), egui::TextFormat { font_id: FontId::proportional(9.5), color: fade(Color32::from_white_alpha(130), a), line_height: Some(11.0), ..Default::default() });
+            let mut job = egui::text::LayoutJob::single_section(sub.clone(), egui::TextFormat { font_id: FontId::proportional(9.5), color: fade(Color32::from_white_alpha(165), a), line_height: Some(11.0), ..Default::default() });
             job.wrap.max_width = zw - 12.0; job.halign = Align::Center;
             let g = ui.fonts_mut(|f| f.layout_job(job));
             p.galley(pos2(c.x, c.y + 11.0), g, Color32::WHITE);
@@ -1659,7 +1663,7 @@ impl KonApp {
         if srsp.hovered() { p.circle_filled(sr.center(), 14.0, Color32::from_white_alpha(25)); }
         p.text(sr.center(), Align2::CENTER_CENTER, ic::SEARCH, icon_font(15.0), Color32::from_white_alpha(if srsp.hovered() { 255 } else { 179 }));
         let fr = Rect::from_min_max(pos2(r.left() + 16.0 + 28.0 + 12.0, hy - 11.0), pos2(sr.left() - 10.0, hy + 11.0));
-        let te = egui::TextEdit::singleline(&mut self.ocr_q).hint_text(egui::RichText::new("Pergunte sobre este texto").color(Color32::from_white_alpha(122))).frame(false).font(FontId::proportional(14.5)).text_color(Color32::WHITE).desired_width(fr.width());
+        let te = egui::TextEdit::singleline(&mut self.ocr_q).hint_text(egui::RichText::new("Pergunte sobre este texto").color(Color32::from_white_alpha(158))).frame(false).font(FontId::proportional(14.5)).text_color(Color32::WHITE).desired_width(fr.width());
         let resp = ui.put(fr, te);
         if !resp.has_focus() && ui.memory(|m| m.focused().is_none()) { resp.request_focus(); }
         let enter = (resp.lost_focus() || resp.has_focus()) && ui.input(|i| i.key_pressed(egui::Key::Enter));
@@ -1685,7 +1689,7 @@ impl KonApp {
         p.with_clip_rect(body).galley(pos2(body.left(), body.top() - sc), g, col);
         // rodapé
         let fy = r.bottom() - 21.0;
-        p.text(pos2(r.left() + 16.0, fy), Align2::LEFT_CENTER, format!("Smart OCR · Windows · {}", if o.copied { "Copiado para a área de transferência" } else { "Pronto para copiar" }), FontId::proportional(11.0), Color32::from_white_alpha(122));
+        p.text(pos2(r.left() + 16.0, fy), Align2::LEFT_CENTER, format!("Smart OCR · Windows · {}", if o.copied { "Copiado para a área de transferência" } else { "Pronto para copiar" }), FontId::proportional(11.0), Color32::from_white_alpha(158));
         let mut rx = r.right() - 16.0;
         if small_pill(ui, &p, &mut rx, fy, Some(ic::X), "Fechar", false, 1.0) { self.view = View::Compact; }
         let copied = self.copied_at.map_or(false, |t| t.elapsed() < Duration::from_millis(1500));
@@ -1759,7 +1763,7 @@ impl KonApp {
             let cw = 6.0 + 11.0 + 4.0 + name_w + if f.sent { 4.0 } else { 4.0 + 16.0 + 4.0 };
             let cr = Rect::from_min_size(pos2(fx, hy - 12.0), vec2(cw, 24.0));
             p.rect_filled(cr, CornerRadius::same(12), if f.sent { Color32::from_white_alpha(15) } else { Color32::from_rgba_unmultiplied(139, 92, 246, 51) });
-            let fg = if f.sent { Color32::from_white_alpha(130) } else { Color32::from_rgb(237, 233, 254) };
+            let fg = if f.sent { Color32::from_white_alpha(165) } else { Color32::from_rgb(237, 233, 254) };
             p.text(pos2(cr.left() + 6.0, hy), Align2::LEFT_CENTER, ic::PAPERCLIP, icon_font(11.0), fg);
             p.text(pos2(cr.left() + 21.0, hy), Align2::LEFT_CENTER, ellipsize_w(ui, &f.name, 10.5, name_w + 1.0), FontId::proportional(10.5), fg);
             ui.interact(cr, ui.id().with("askfile"), Sense::hover()).on_hover_text(f.path.display().to_string());
@@ -1778,7 +1782,7 @@ impl KonApp {
         let fr = Rect::from_min_max(pos2(fx + if inl.is_some() { 4.0 } else { 0.0 }, hy - 11.0), pos2(field_right.max(fx + 30.0), hy + 11.0));
         let hint = if listening { "Ouvindo… fale em português".to_string() } else if let Some(f) = file.as_ref().filter(|f| !f.sent) { if f.screen { "Pergunte sobre a tela".into() } else { format!("Pergunte sobre {}", f.name) } } else if st.phase == ai::Phase::Idle { "Pergunte ao Kon".into() } else { "Pergunte de novo".into() };
         let before = self.ask_q.clone();
-        let te = egui::TextEdit::singleline(&mut self.ask_q).hint_text(egui::RichText::new(hint).color(Color32::from_white_alpha(122))).frame(false).font(FontId::proportional(14.5)).text_color(Color32::WHITE).desired_width(fr.width());
+        let te = egui::TextEdit::singleline(&mut self.ask_q).hint_text(egui::RichText::new(hint).color(Color32::from_white_alpha(158))).frame(false).font(FontId::proportional(14.5)).text_color(Color32::WHITE).desired_width(fr.width());
         let resp = ui.put(fr, te);
         // só números e operadores: o * vira × enquanto você digita
         if self.ask_q != before && !self.ask_q.is_empty() && self.ask_q.chars().all(|c| c.is_ascii_digit() || c.is_whitespace() || ".,+-*×xX÷/%()=^".contains(c)) && self.ask_q.contains('*') { self.ask_q = self.ask_q.replace('*', "×"); }
@@ -1813,7 +1817,7 @@ impl KonApp {
         // resposta
         let body = Rect::from_min_max(pos2(r.left() + 20.0, r.top() + 46.0), pos2(r.right() - 20.0, r.bottom() - 42.0));
         let pc = p.with_clip_rect(body.with_min_y(body.top() + 14.0));
-        p.text(pos2(body.left(), body.top() + 6.0), Align2::LEFT_CENTER, ellipsize_w(ui, &st.question, 11.5, body.width()), FontId::proportional(11.5), Color32::from_white_alpha(122));
+        p.text(pos2(body.left(), body.top() + 6.0), Align2::LEFT_CENTER, ellipsize_w(ui, &st.question, 11.5, body.width()), FontId::proportional(11.5), Color32::from_white_alpha(158));
         let mut y = body.top() + 16.0;
         let mut rows = 0.0;
         let text = if st.phase == ai::Phase::Thinking { "Pensando…".to_string() } else { ai::plain(&st.answer) };
@@ -1873,7 +1877,7 @@ impl KonApp {
             }
             if copied { ui.ctx().request_repaint_after(Duration::from_millis(300)); }
         }
-        p.text(pos2(r.left() + 16.0, fy), Align2::LEFT_CENTER, ellipsize_w(ui, &label, 11.0, rx - r.left() - 24.0), FontId::proportional(11.0), Color32::from_white_alpha(122));
+        p.text(pos2(r.left() + 16.0, fy), Align2::LEFT_CENTER, ellipsize_w(ui, &label, 11.0, rx - r.left() - 24.0), FontId::proportional(11.0), Color32::from_white_alpha(158));
     }
 
     fn page_sleep(&mut self, ui: &mut egui::Ui, body: Rect, alpha: f32) {
@@ -1883,23 +1887,23 @@ impl KonApp {
         let l = Rect::from_min_size(body.min, vec2(lw, body.height()));
         let r = Rect::from_min_max(pos2(l.right() + gap, body.top()), body.max);
         let dnd = self.settings.dnd;
-        gradient_rr(&p, l, 16.0, Color32::from_rgb(30, 27, 75), Color32::from_rgb(10, 10, 10), alpha);
-        p.rect_stroke(l, CornerRadius::same(16), Stroke::new(1.0_f32, fade(Color32::from_white_alpha(25), alpha)), egui::StrokeKind::Inside);
+        gradient_rr(&p, l, 18.0, Color32::from_rgba_unmultiplied(129, 140, 248, if dnd { 90 } else { 46 }), Color32::from_white_alpha(12), alpha);
+        p.rect_stroke(l, CornerRadius::same(theme::R_CARD), Stroke::new(1.0_f32, fade(Color32::from_white_alpha(25), alpha)), egui::StrokeKind::Inside);
         let mc = pos2(l.left() + 30.0, l.top() + 30.0);
         p.circle_filled(mc, 18.0, fade(if dnd { Color32::from_rgba_unmultiplied(129, 140, 248, 230) } else { Color32::from_white_alpha(20) }, alpha));
         p.text(mc, Align2::CENTER_CENTER, ic::MOON, icon_font(17.0), fade(Color32::WHITE, alpha));
         let tg = toggle_c(ui, &p, pos2(l.right() - 32.0, l.top() + 30.0), dnd, alpha, Color32::from_rgb(99, 102, 241));
         p.text(pos2(l.left() + 12.0, l.bottom() - 40.0), Align2::LEFT_CENTER, "Não incomodar", bold(16.0), fade(Color32::WHITE, alpha));
-        p.text(pos2(l.left() + 12.0, l.bottom() - 20.0), Align2::LEFT_CENTER, if dnd { "Ligado — avisos do notch em silêncio" } else { "Desligado — o notch pode mostrar avisos" }, FontId::proportional(12.0), fade(Color32::from_white_alpha(128), alpha));
+        p.text(pos2(l.left() + 12.0, l.bottom() - 20.0), Align2::LEFT_CENTER, if dnd { "Ligado — avisos da ilha em silêncio" } else { "Desligado — a ilha pode mostrar avisos" }, FontId::proportional(12.0), fade(Color32::from_white_alpha(165), alpha));
         if tg.clicked() { self.settings.dnd = !dnd; self.settings.save(); }
         // timer para dormir
-        p.rect_filled(r, CornerRadius::same(16), fade(Color32::from_white_alpha(8), alpha));
-        p.rect_stroke(r, CornerRadius::same(16), Stroke::new(1.0_f32, fade(Color32::from_white_alpha(25), alpha)), egui::StrokeKind::Inside);
-        p.text(pos2(r.left() + 12.0, r.top() + 20.0), Align2::LEFT_CENTER, "TIMER PARA DORMIR", bold(10.0), fade(Color32::from_rgba_unmultiplied(199, 210, 254, 178), alpha));
-        p.text(pos2(r.right() - 12.0, r.top() + 20.0), Align2::RIGHT_CENTER, "Pausa a música", FontId::proportional(11.0), fade(Color32::from_white_alpha(122), alpha));
+        p.rect_filled(r, CornerRadius::same(theme::R_CARD), fade(Color32::from_white_alpha(8), alpha));
+        p.rect_stroke(r, CornerRadius::same(theme::R_CARD), Stroke::new(1.0_f32, fade(Color32::from_white_alpha(25), alpha)), egui::StrokeKind::Inside);
+        p.text(pos2(r.left() + 12.0, r.top() + 20.0), Align2::LEFT_CENTER, "Timer para dormir", bold(11.0), fade(Color32::from_rgba_unmultiplied(199, 210, 254, 178), alpha));
+        p.text(pos2(r.right() - 12.0, r.top() + 20.0), Align2::RIGHT_CENTER, "Pausa a música", FontId::proportional(11.0), fade(Color32::from_white_alpha(158), alpha));
         let left = self.sleep_until.map(|t| t.saturating_duration_since(Instant::now()).as_secs_f32());
         match left {
-            None => { p.text(pos2(r.left() + 12.0, r.center().y), Align2::LEFT_CENTER, "Desligado", FontId::monospace(30.0), fade(Color32::from_white_alpha(122), alpha)); }
+            None => { p.text(pos2(r.left() + 12.0, r.center().y), Align2::LEFT_CENTER, "Desligado", display(30.0), fade(Color32::from_white_alpha(158), alpha)); }
             Some(s) => { p.text(pos2(r.left() + 12.0, r.center().y), Align2::LEFT_CENTER, mmss(s), FontId::monospace(30.0), fade(Color32::WHITE, alpha)); ui.ctx().request_repaint_after(Duration::from_millis(500)); }
         }
         let opts: [Option<u64>; 5] = [None, Some(15), Some(30), Some(45), Some(60)];
@@ -1924,30 +1928,30 @@ impl KonApp {
         let r = Rect::from_min_max(pos2(l.right() + gap, body.top()), body.max);
         let locked = self.settings.locked; let privacy = self.settings.privacy;
         // travar
-        if locked { gradient_rr(&p, l, 16.0, Color32::from_rgb(70, 40, 10), Color32::from_rgb(10, 10, 10), alpha); }
-        else { gradient_rr(&p, l, 16.0, Color32::from_rgb(25, 25, 25), Color32::from_rgb(10, 10, 10), alpha); }
-        p.rect_stroke(l, CornerRadius::same(16), Stroke::new(1.0_f32, fade(Color32::from_white_alpha(25), alpha)), egui::StrokeKind::Inside);
+        if locked { gradient_rr(&p, l, 18.0, Color32::from_rgba_unmultiplied(245, 158, 11, 80), Color32::from_white_alpha(12), alpha); }
+        else { gradient_rr(&p, l, 18.0, Color32::from_white_alpha(26), Color32::from_white_alpha(12), alpha); }
+        p.rect_stroke(l, CornerRadius::same(theme::R_CARD), Stroke::new(1.0_f32, fade(Color32::from_white_alpha(25), alpha)), egui::StrokeKind::Inside);
         let c = pos2(l.left() + 30.0, l.top() + 30.0);
         p.circle_filled(c, 18.0, fade(if locked { Color32::from_rgb(251, 191, 36) } else { Color32::from_white_alpha(20) }, alpha));
         p.text(c, Align2::CENTER_CENTER, if locked { ic::LOCK } else { ic::LOCK_OPEN }, icon_font(16.0), fade(if locked { Color32::BLACK } else { Color32::WHITE }, alpha));
         let t1 = toggle_c(ui, &p, pos2(l.right() - 32.0, l.top() + 30.0), locked, alpha, Color32::from_rgb(245, 158, 11)).clicked();
         p.text(pos2(l.left() + 12.0, l.bottom() - 46.0), Align2::LEFT_CENTER, if locked { "Ilha travada" } else { "Travar a ilha" }, bold(16.0), fade(Color32::WHITE, alpha));
         let sub = if locked { "Passar o mouse não abre. Clique na ilha ou use o ícone perto do relógio." } else { "O painel não abre ao passar o mouse" };
-        let mut job = egui::text::LayoutJob::single_section(sub.into(), egui::TextFormat { font_id: FontId::proportional(12.0), color: fade(Color32::from_white_alpha(128), alpha), ..Default::default() });
+        let mut job = egui::text::LayoutJob::single_section(sub.into(), egui::TextFormat { font_id: FontId::proportional(12.0), color: fade(Color32::from_white_alpha(165), alpha), ..Default::default() });
         job.wrap.max_width = l.width() - 24.0;
         let g = ui.fonts_mut(|f| f.layout_job(job));
         p.galley(pos2(l.left() + 12.0, l.bottom() - 34.0), g, Color32::WHITE);
         let card_click = ui.interact(l, ui.id().with("lockcard"), Sense::click()).clicked();
         if t1 || card_click { self.settings.locked = !locked; self.settings.save(); }
         // privacidade
-        p.rect_filled(r, CornerRadius::same(16), fade(Color32::from_white_alpha(8), alpha));
-        p.rect_stroke(r, CornerRadius::same(16), Stroke::new(1.0_f32, fade(Color32::from_white_alpha(25), alpha)), egui::StrokeKind::Inside);
+        p.rect_filled(r, CornerRadius::same(theme::R_CARD), fade(Color32::from_white_alpha(8), alpha));
+        p.rect_stroke(r, CornerRadius::same(theme::R_CARD), Stroke::new(1.0_f32, fade(Color32::from_white_alpha(25), alpha)), egui::StrokeKind::Inside);
         let c = pos2(r.left() + 30.0, r.top() + 30.0);
         p.circle_filled(c, 18.0, fade(if privacy { Color32::from_rgb(56, 189, 248) } else { Color32::from_white_alpha(20) }, alpha));
         p.text(c, Align2::CENTER_CENTER, ic::EYE_OFF, icon_font(16.0), fade(if privacy { Color32::BLACK } else { Color32::WHITE }, alpha));
         let t2 = toggle_c(ui, &p, pos2(r.right() - 32.0, r.top() + 30.0), privacy, alpha, Color32::from_rgb(14, 165, 233)).clicked();
         p.text(pos2(r.left() + 12.0, r.bottom() - 46.0), Align2::LEFT_CENTER, "Modo privacidade", bold(16.0), fade(Color32::WHITE, alpha));
-        p.text(pos2(r.left() + 12.0, r.bottom() - 26.0), Align2::LEFT_CENTER, "Esconde letras e código dos avisos do notch", FontId::proportional(12.0), fade(Color32::from_white_alpha(128), alpha));
+        p.text(pos2(r.left() + 12.0, r.bottom() - 26.0), Align2::LEFT_CENTER, "Esconde letras e código dos avisos da ilha", FontId::proportional(12.0), fade(Color32::from_white_alpha(165), alpha));
         let card2 = ui.interact(r, ui.id().with("privcard"), Sense::click()).clicked();
         if t2 || card2 { self.settings.privacy = !privacy; self.settings.save(); }
     }
@@ -1980,7 +1984,7 @@ impl KonApp {
             // sem capa: mesmo degradê rosa/roxo do Kon atual com a nota
             // sem capa: from-indigo-900 via-purple-900 to-pink-800 com a nota, como no Kon atual
             rr_mesh(ui.painter(), r, radius as f32, |pt| { let t = (((pt.x - r.left()) / r.width()) * 0.5 + ((pt.y - r.top()) / r.height()) * 0.5).clamp(0.0, 1.0); let c = if t < 0.5 { lerp_c(Color32::from_rgb(49, 46, 129), Color32::from_rgb(88, 28, 135), t * 2.0) } else { lerp_c(Color32::from_rgb(88, 28, 135), Color32::from_rgb(157, 23, 77), t * 2.0 - 1.0) }; fade(c, alpha) });
-            ui.painter().text(r.center(), Align2::CENTER_CENTER, ic::MUSIC_2, icon_font(big_icon), fade(Color32::from_white_alpha(153), alpha));
+            ui.painter().text(r.center(), Align2::CENTER_CENTER, ic::MUSIC_2, icon_font(big_icon), fade(Color32::from_white_alpha(185), alpha));
         }
     }
 
@@ -2020,10 +2024,10 @@ impl KonApp {
         let maxw = deny_r.left() - 12.0 - x;
         p.text(pos2(x, r.center().y - 22.0), Align2::LEFT_CENTER, ellipsize_w(ui, &title, 13.5, maxw), bold(13.5), fade(Color32::WHITE, alpha));
         let sub = if self.settings.privacy { mask(&sub) } else { sub };
-        p.text(pos2(x, r.center().y - 3.0), Align2::LEFT_CENTER, ellipsize_chars(&sub, (maxw / 6.7) as usize), FontId::monospace(11.0), fade(Color32::from_white_alpha(140), alpha));
+        p.text(pos2(x, r.center().y - 3.0), Align2::LEFT_CENTER, ellipsize_chars(&sub, (maxw / 6.7) as usize), FontId::monospace(11.0), fade(Color32::from_white_alpha(172), alpha));
         let mut lx = x; let ly = r.center().y + 17.0;
         let small = FontId::proportional(10.5);
-        if !project.is_empty() { let t = ellipsize_w(ui, &project, 10.5, 90.0); p.text(pos2(lx, ly), Align2::LEFT_CENTER, &t, small.clone(), fade(Color32::from_white_alpha(122), alpha)); lx += text_w(ui, &t, 10.5) + 10.0; }
+        if !project.is_empty() { let t = ellipsize_w(ui, &project, 10.5, 90.0); p.text(pos2(lx, ly), Align2::LEFT_CENTER, &t, small.clone(), fade(Color32::from_white_alpha(158), alpha)); lx += text_w(ui, &t, 10.5) + 10.0; }
         let link = |ui: &mut egui::Ui, lx: &mut f32, label: &str, icon: Option<char>, col: Color32, key: &str| -> bool {
             let w = text_w(ui, label, 10.5) + if icon.is_some() { 14.0 } else { 0.0 };
             let rr = Rect::from_min_size(pos2(*lx, ly - 8.0), vec2(w, 16.0));
@@ -2037,7 +2041,7 @@ impl KonApp {
         };
         let mut decision: Option<Option<&'static str>> = None;
         if link(ui, &mut lx, "Sempre permitir", None, Color32::from_rgba_unmultiplied(125, 211, 252, 204), "always") { decision = Some(Some("always")); }
-        if link(ui, &mut lx, "No terminal", Some(ic::TERMINAL), Color32::from_white_alpha(122), "term") { decision = Some(None); }
+        if link(ui, &mut lx, "No terminal", Some(ic::TERMINAL), Color32::from_white_alpha(158), "term") { decision = Some(None); }
         if more > 0 { p.text(pos2(lx, ly), Align2::LEFT_CENTER, format!("+{more}"), small.clone(), fade(Color32::from_rgba_unmultiplied(252, 211, 77, 204), alpha)); }
         if pill(ui, &p, deny_r, "Negar", false, alpha).clicked() { decision = Some(Some("deny")); }
         if pill(ui, &p, ok_r, "Permitir", true, alpha).clicked() { decision = Some(Some("allow")); }
@@ -2054,7 +2058,7 @@ impl KonApp {
                 let line = if self.settings.privacy { mask(line) } else { line.clone() };
                 pc.text(pos2(rr.left() + 22.0, rr.center().y), Align2::LEFT_CENTER, ellipsize_chars(&line, ((rr.width() - 30.0) / 6.7) as usize), FontId::monospace(11.0), fade(fg, alpha));
             }
-            if cut > 0 { pc.text(pos2(box_.left() + 8.0, box_.bottom() - 8.0), Align2::LEFT_CENTER, format!("+{cut} {}", if cut == 1 { "linha" } else { "linhas" }), FontId::proportional(10.0), fade(Color32::from_white_alpha(130), alpha)); }
+            if cut > 0 { pc.text(pos2(box_.left() + 8.0, box_.bottom() - 8.0), Align2::LEFT_CENTER, format!("+{cut} {}", if cut == 1 { "linha" } else { "linhas" }), FontId::proportional(10.0), fade(Color32::from_white_alpha(165), alpha)); }
         }
         if let Some(d) = decision { claude::decide(&self.claude, id, d); }
     }
@@ -2106,7 +2110,7 @@ impl KonApp {
         let (bg, fg, dot) = if done { (Color32::from_rgba_unmultiplied(236, 72, 153, 38), Color32::from_rgb(251, 207, 232), Color32::from_rgb(244, 114, 182)) }
             else if !l.note.is_empty() { (Color32::from_rgba_unmultiplied(245, 158, 11, 38), Color32::from_rgb(253, 230, 138), Color32::from_rgb(251, 146, 60)) }
             else if running { (Color32::from_rgba_unmultiplied(249, 115, 22, 38), Color32::from_rgb(254, 215, 170), Color32::from_rgb(251, 146, 60)) }
-            else { (Color32::from_white_alpha(20), Color32::from_white_alpha(153), Color32::from_rgb(251, 146, 60)) };
+            else { (Color32::from_white_alpha(20), Color32::from_white_alpha(185), Color32::from_rgb(251, 146, 60)) };
         let bw = text_w(ui, &label, 12.0) + 34.0;
         let br = Rect::from_center_size(pos2(left.center().x, left.bottom() - 18.0), vec2(bw, 28.0));
         p.rect_filled(br, CornerRadius::same(14), fade(bg, alpha));
@@ -2122,7 +2126,7 @@ impl KonApp {
         p.text(pos2(right.left() + 8.0, right.top() + 10.0), Align2::LEFT_CENTER, ellipsize_w(ui, &title, 14.0, right.width() - 12.0), bold(14.0), fade(Color32::WHITE, alpha));
         if !running && !done && l.title.is_empty() && l.file.is_empty() && self.hooks_err.is_none() {
             let txt = if self.hooks_on { "Abra o Claude Code em qualquer pasta e peça algo. O progresso, os arquivos alterados e os pedidos de permissão aparecem aqui." } else { "Veja ao vivo o que o Claude Code está fazendo, receba um aviso quando ele terminar e aprove comandos sem voltar ao terminal. Nada sai do seu computador." };
-            let mut job = egui::text::LayoutJob::single_section(txt.into(), egui::TextFormat { font_id: FontId::proportional(12.5), color: fade(Color32::from_white_alpha(150), alpha), line_height: Some(19.0), ..Default::default() });
+            let mut job = egui::text::LayoutJob::single_section(txt.into(), egui::TextFormat { font_id: FontId::proportional(12.5), color: fade(Color32::from_white_alpha(185), alpha), line_height: Some(19.0), ..Default::default() });
             job.wrap.max_width = right.width() - 24.0;
             let g = ui.fonts_mut(|f| f.layout_job(job)); let gh = g.size().y;
             p.galley(pos2(right.left() + 8.0, right.top() + 30.0), g, Color32::WHITE);
@@ -2137,8 +2141,8 @@ impl KonApp {
         p.rect_filled(dr, CornerRadius::same(12), fade(Color32::from_black_alpha(153), alpha));
         p.rect_stroke(dr, CornerRadius::same(12), Stroke::new(1.0_f32, fade(Color32::from_white_alpha(25), alpha)), egui::StrokeKind::Inside);
         let hy = dr.top() + 12.0;
-        let fname = if l.file.is_empty() { "NENHUM ARQUIVO AINDA".to_string() } else { l.file.clone() };
-        p.text(pos2(dr.left() + 12.0, hy), Align2::LEFT_CENTER, ellipsize_w(ui, &fname, 10.0, dr.width() - 90.0), bold(10.0), fade(Color32::from_white_alpha(128), alpha));
+        let fname = if l.file.is_empty() { "Nenhum arquivo ainda".to_string() } else { l.file.clone() };
+        p.text(pos2(dr.left() + 12.0, hy), Align2::LEFT_CENTER, ellipsize_w(ui, &fname, 10.0, dr.width() - 90.0), bold(10.0), fade(Color32::from_white_alpha(165), alpha));
         let minus = format!("-{}", l.minus);
         p.text(pos2(dr.right() - 12.0, hy), Align2::RIGHT_CENTER, &minus, FontId::monospace(10.0), fade(Color32::from_rgb(248, 113, 113), alpha));
         p.text(pos2(dr.right() - 16.0 - text_w(ui, &minus, 10.5), hy), Align2::RIGHT_CENTER, format!("+{}", l.plus), FontId::monospace(10.0), fade(Color32::from_rgb(52, 211, 153), alpha));
@@ -2152,13 +2156,13 @@ impl KonApp {
         row(dr.top() + 28.0, Color32::from_rgba_unmultiplied(239, 68, 68, 38), "-", Color32::from_rgba_unmultiplied(252, 165, 165, 128), &l.removed, Color32::from_rgba_unmultiplied(254, 202, 202, 230));
         row(dr.top() + 48.0, Color32::from_rgba_unmultiplied(16, 185, 129, 38), "+", Color32::from_rgba_unmultiplied(110, 231, 183, 128), &l.added, fade(Color32::from_rgb(167, 243, 208), if l.added.is_empty() { 0.35 } else { 1.0 }));
         if self.settings.privacy {
-            p.rect_filled(dr.shrink(1.0), CornerRadius::same(11), fade(Color32::from_rgb(12, 12, 12), alpha));
-            p.text(dr.center(), Align2::CENTER_CENTER, "Oculto pelo modo privacidade", FontId::proportional(11.0), fade(Color32::from_white_alpha(153), alpha));
+            p.rect_filled(dr.shrink(1.0), CornerRadius::same(11), fade(theme::SURFACE, alpha));
+            p.text(dr.center(), Align2::CENTER_CENTER, "Oculto pelo modo privacidade", FontId::proportional(11.0), fade(Color32::from_white_alpha(185), alpha));
         }
         let stage_idx: i32 = if done { 4 } else if running { l.stage as i32 } else { -1 };
         let gw = (dr.width() - 3.0 * 6.0) / 4.0;
         let col = if done { Color32::from_rgb(244, 114, 182) } else { Color32::from_rgb(251, 146, 60) };
-        for (i, sname) in ["LER", "EDITAR", "TESTAR", "PRONTO"].iter().enumerate() {
+        for (i, sname) in ["Ler", "Editar", "Testar", "Pronto"].iter().enumerate() {
             let x0 = dr.left() + i as f32 * (gw + 6.0);
             let by = right.bottom() - 22.0;
             let tr = Rect::from_min_size(pos2(x0, by), vec2(gw, 3.0));
@@ -2166,8 +2170,8 @@ impl KonApp {
             let fill = if (i as i32) < stage_idx { 1.0 } else if i as i32 == stage_idx { 0.55 } else { 0.0 };
             if fill > 0.0 { p.rect_filled(Rect::from_min_size(tr.min, vec2(gw * fill, 3.0)), CornerRadius::same(2), fade(col, alpha)); }
             let active = i as i32 == stage_idx || (done && i == 3);
-            let tc = if active { Color32::WHITE } else if (i as i32) < stage_idx { Color32::from_white_alpha(140) } else { Color32::from_white_alpha(77) };
-            p.text(pos2(x0, by + 13.0), Align2::LEFT_CENTER, *sname, bold(9.5), fade(tc, alpha));
+            let tc = if active { Color32::WHITE } else if (i as i32) < stage_idx { Color32::from_white_alpha(172) } else { Color32::from_white_alpha(77) };
+            p.text(pos2(x0, by + 13.0), Align2::LEFT_CENTER, *sname, bold(11.0), fade(tc, alpha));
         }
     }
 
@@ -2181,12 +2185,12 @@ impl KonApp {
         let p = ui.painter().clone();
         let u = self.usage.lock().unwrap().usage.clone();
         let plan_label = match self.settings.claude_plan.as_str() { "pro" => "Pro", "max5" => "Max 5×", "max20" => "Max 20×", _ => "Automático" };
-        p.text(pos2(body.left(), body.top() + 12.0), Align2::LEFT_CENTER, format!("Estimativa local · plano {plan_label} · nada sai do PC"), FontId::proportional(10.5), fade(Color32::from_white_alpha(122), alpha));
+        p.text(pos2(body.left(), body.top() + 12.0), Align2::LEFT_CENTER, format!("Estimativa local · plano {plan_label} · nada sai do PC"), FontId::proportional(10.5), fade(Color32::from_white_alpha(158), alpha));
         let area = Rect::from_min_max(pos2(body.left(), body.top() + 30.0), body.max);
-        let Some(u) = u else { p.text(area.center(), Align2::CENTER_CENTER, "Lendo o histórico do Claude Code…", FontId::proportional(12.0), fade(Color32::from_white_alpha(130), alpha)); return };
+        let Some(u) = u else { p.text(area.center(), Align2::CENTER_CENTER, "Lendo o histórico do Claude Code…", FontId::proportional(12.0), fade(Color32::from_white_alpha(165), alpha)); return };
         if !u.found {
             p.text(pos2(area.center().x, area.center().y - 9.0), Align2::CENTER_CENTER, "Nenhum histórico do Claude Code neste computador", FontId::proportional(13.0), fade(Color32::from_white_alpha(190), alpha));
-            p.text(pos2(area.center().x, area.center().y + 10.0), Align2::CENTER_CENTER, "O Kon lê os registros locais em ~/.claude/projects. Use o Claude Code e o uso aparece aqui.", FontId::proportional(11.0), fade(Color32::from_white_alpha(122), alpha));
+            p.text(pos2(area.center().x, area.center().y + 10.0), Align2::CENTER_CENTER, "O Kon lê os registros locais em ~/.claude/projects. Use o Claude Code e o uso aparece aqui.", FontId::proportional(11.0), fade(Color32::from_white_alpha(158), alpha));
             return;
         }
         let gap = 7.0;
@@ -2205,19 +2209,19 @@ impl KonApp {
         p.circle_stroke(rc, 28.0, Stroke::new(5.5_f32, dim(25)));
         if pct > 0 { arc(&p, rc, 28.0, pct as f32 / 100.0, Stroke::new(5.5_f32, fade(if pct >= 90 { Color32::from_rgb(248, 113, 113) } else { Color32::from_rgb(251, 146, 60) }, alpha))); }
         p.text(rc, Align2::CENTER_CENTER, if u.window.is_some() { format!("{pct}%") } else { "—".into() }, bold(15.0), dim(255));
-        p.text(pos2(c1.center().x, rc.y + 44.0), Align2::CENTER_CENTER, "janela de 5 h", FontId::proportional(10.5), dim(130));
+        p.text(pos2(c1.center().x, rc.y + 44.0), Align2::CENTER_CENTER, "janela de 5 h", FontId::proportional(10.5), dim(165));
         let now_ms = chrono::Utc::now().timestamp_millis();
         let sub = u.window.map_or("sem uso agora".to_string(), |w| format!("renova em {}", usage::fmt_left(w.2 - now_ms)));
-        p.text(pos2(c1.center().x, rc.y + 58.0), Align2::CENTER_CENTER, sub, FontId::proportional(10.5), dim(130));
+        p.text(pos2(c1.center().x, rc.y + 58.0), Align2::CENTER_CENTER, sub, FontId::proportional(10.5), dim(165));
         ui.interact(c1, ui.id().with("ujan"), Sense::hover()).on_hover_text(format!("Estimativa: {} de ~{} tokens (entrada + saída) · plano {plan_label}", usage::fmt_tok(u.window.map_or(0, |w| w.0)), usage::fmt_tok(u.limit)));
         // hoje / semana
         let hw = (c2.width() - gap) / 2.0;
-        for (i, (l, v)) in [("HOJE", u.today), ("SEMANA", u.week)].iter().enumerate() {
+        for (i, (l, v)) in [("Hoje", u.today), ("Semana", u.week)].iter().enumerate() {
             let r = Rect::from_min_size(pos2(c2.left() + i as f32 * (hw + gap), c2.top()), vec2(hw, 62.0));
             ucard(r);
-            p.text(pos2(r.left() + 10.0, r.top() + 14.0), Align2::LEFT_CENTER, *l, FontId::proportional(10.0), dim(130));
+            p.text(pos2(r.left() + 10.0, r.top() + 14.0), Align2::LEFT_CENTER, *l, FontId::proportional(10.0), dim(165));
             p.text(pos2(r.left() + 10.0, r.top() + 32.0), Align2::LEFT_CENTER, usage::fmt_tok(v.0), bold(17.0), dim(255));
-            p.text(pos2(r.left() + 10.0, r.top() + 50.0), Align2::LEFT_CENTER, format!("≈ {}", usage::fmt_usd(v.1)), FontId::proportional(10.5), dim(130));
+            p.text(pos2(r.left() + 10.0, r.top() + 50.0), Align2::LEFT_CENTER, format!("≈ {}", usage::fmt_usd(v.1)), FontId::proportional(10.5), dim(165));
         }
         // barras dos 7 dias
         let br = Rect::from_min_max(pos2(c2.left(), c2.top() + 62.0 + gap), c2.max);
@@ -2238,20 +2242,20 @@ impl KonApp {
         }
         // modelos
         ucard(c3);
-        p.text(pos2(c3.left() + 10.0, c3.top() + 14.0), Align2::LEFT_CENTER, "MODELOS", FontId::proportional(10.0), dim(130));
+        p.text(pos2(c3.left() + 10.0, c3.top() + 14.0), Align2::LEFT_CENTER, "Modelos", FontId::proportional(10.0), dim(165));
         let mc = |n: &str| match n { "Opus" => Color32::from_rgb(168, 85, 247), "Sonnet" => Color32::from_rgb(52, 211, 153), "Haiku" => Color32::from_rgb(96, 165, 250), _ => Color32::from_rgb(163, 163, 163) };
         let bar = Rect::from_min_size(pos2(c3.left() + 10.0, c3.top() + 26.0), vec2(c3.width() - 20.0, 5.0));
         p.rect_filled(bar, CornerRadius::same(3), dim(25));
         let mut bx = bar.left();
         for m in &u.models { let w = bar.width() * m.2 as f32 / 100.0; p.rect_filled(Rect::from_min_size(pos2(bx, bar.top()), vec2(w, 5.0)), CornerRadius::ZERO, fade(mc(&m.0), alpha)); bx += w; }
-        if u.models.is_empty() { p.text(pos2(c3.left() + 10.0, c3.top() + 46.0), Align2::LEFT_CENTER, "sem uso na semana", FontId::proportional(11.0), dim(122)); }
+        if u.models.is_empty() { p.text(pos2(c3.left() + 10.0, c3.top() + 46.0), Align2::LEFT_CENTER, "sem uso na semana", FontId::proportional(11.0), dim(158)); }
         for (i, m) in u.models.iter().take(4).enumerate() {
             let y = c3.top() + 46.0 + i as f32 * 17.0;
             p.circle_filled(pos2(c3.left() + 13.0, y), 3.0, fade(mc(&m.0), alpha));
             p.text(pos2(c3.left() + 22.0, y), Align2::LEFT_CENTER, format!("{} {}%", m.0, m.2), FontId::proportional(11.0), dim(255));
         }
         let ss = u.sessions_today;
-        p.text(pos2(c3.left() + 10.0, c3.bottom() - 14.0), Align2::LEFT_CENTER, format!("{ss} {} hoje · chat do Kon {}", if ss == 1 { "sessão" } else { "sessões" }, usage::fmt_tok(ai::kon_tokens_today())), FontId::proportional(10.0), dim(130));
+        p.text(pos2(c3.left() + 10.0, c3.bottom() - 14.0), Align2::LEFT_CENTER, format!("{ss} {} hoje · chat do Kon {}", if ss == 1 { "sessão" } else { "sessões" }, usage::fmt_tok(ai::kon_tokens_today())), FontId::proportional(10.0), dim(165));
     }
 
     /// Boas-vindas (primeira vez): continua dentro da ilha.
@@ -2260,7 +2264,7 @@ impl KonApp {
         let dim = |a: u8| fade(Color32::from_white_alpha(a), alpha);
         let inner = Rect::from_min_max(pos2(r.left() + 16.0, r.top() + 12.0), pos2(r.right() - 16.0, r.bottom() - 16.0));
         p.text(pos2(inner.left(), inner.top() + 12.0), Align2::LEFT_CENTER, "Bem-vindo ao Kon", bold(17.0), dim(255));
-        p.text(pos2(inner.left(), inner.top() + 33.0), Align2::LEFT_CENTER, "Três passos e pronto.", FontId::proportional(12.0), dim(140));
+        p.text(pos2(inner.left(), inner.top() + 33.0), Align2::LEFT_CENTER, "Três passos e pronto.", FontId::proportional(12.0), dim(172));
         let xr = Rect::from_center_size(pos2(inner.right() - 12.0, inner.top() + 12.0), vec2(24.0, 24.0));
         let xresp = ui.interact(xr, ui.id().with("sheetx"), Sense::click());
         if xresp.hovered() { p.circle_filled(xr.center(), 12.0, dim(25)); }
@@ -2289,7 +2293,7 @@ impl KonApp {
         ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("kon-ajustes"), vb, |c, _| {
             self.win_focus = c.input(|i| i.focused);
             if c.input(|i| i.viewport().close_requested() || i.key_pressed(egui::Key::Escape)) { close = true; return; }
-            egui::CentralPanel::default().frame(egui::Frame::NONE.fill(Color32::from_rgb(12, 12, 14))).show(c, |ui| self.draw_settings(ui));
+            egui::CentralPanel::default().frame(egui::Frame::NONE.fill(theme::SURFACE)).show(c, |ui| self.draw_settings(ui));
             hand_cursor(c);
         });
         if close { self.win_open = false; self.win_pos = None; self.key_in = [String::new(), String::new()]; self.show_key = false; self.ics_in = None; if self.report_state == 2 { self.report_state = 0; self.report_note.clear(); } }
@@ -2307,11 +2311,11 @@ impl KonApp {
         let dim = |a: u8| fade(Color32::from_white_alpha(a), alpha);
         // menu lateral
         let side = Rect::from_min_size(full.min, vec2(204.0, full.height()));
-        p.rect_filled(side, CornerRadius::ZERO, Color32::from_rgb(18, 18, 21));
+        p.rect_filled(side, CornerRadius::ZERO, theme::SIDE);
         p.vline(side.right(), side.y_range(), Stroke::new(1.0_f32, dim(14)));
         self.tofu(ui, pos2(side.left() + 34.0, side.top() + 36.0), 1.25, Mood::Idle, false, 1.0);
         p.text(pos2(side.left() + 62.0, side.top() + 29.0), Align2::LEFT_CENTER, "Kon", bold(16.0), dim(255));
-        p.text(pos2(side.left() + 62.0, side.top() + 46.0), Align2::LEFT_CENTER, format!("versão {}", env!("CARGO_PKG_VERSION")), FontId::proportional(11.0), dim(130));
+        p.text(pos2(side.left() + 62.0, side.top() + 46.0), Align2::LEFT_CENTER, format!("versão {}", env!("CARGO_PKG_VERSION")), FontId::proportional(11.0), dim(165));
         for (i, (icon, label, _)) in SECS.iter().enumerate() {
             let rr = Rect::from_min_size(pos2(side.left() + 10.0, side.top() + 74.0 + i as f32 * 38.0), vec2(side.width() - 20.0, 34.0));
             let rs = ui.interact(rr, ui.id().with(("sec", i)), Sense::click());
@@ -2324,7 +2328,7 @@ impl KonApp {
         let sec = self.win_sec.min(9);
         let inner = Rect::from_min_max(pos2(side.right() + 28.0, full.top() + 22.0), pos2(full.right() - 28.0, full.bottom() - 18.0));
         p.text(pos2(inner.left(), inner.top() + 10.0), Align2::LEFT_CENTER, SECS[sec as usize].1, bold(20.0), dim(255));
-        p.text(pos2(inner.left(), inner.top() + 32.0), Align2::LEFT_CENTER, SECS[sec as usize].2, FontId::proportional(12.5), dim(140));
+        p.text(pos2(inner.left(), inner.top() + 32.0), Align2::LEFT_CENTER, SECS[sec as usize].2, FontId::proportional(12.5), dim(172));
         let area = Rect::from_min_max(pos2(inner.left(), inner.top() + 56.0), inner.max);
         match sec { 4 => self.sheet_pages_list(ui, area, alpha), 9 => self.draw_report(ui, area.with_max_y(area.top() + 260.0), alpha), _ => self.draw_section(ui, area, sec, alpha) }
         // aviso no rodapé da janela
@@ -2334,8 +2338,8 @@ impl KonApp {
                 let a = (e / 0.12).min(1.0) * (1.0 - ((e - 3.2) / 0.3).clamp(0.0, 1.0));
                 let w = text_w(ui, &m, 12.0) + 48.0;
                 let tr = Rect::from_center_size(pos2(inner.center().x, full.bottom() - 32.0), vec2(w, 32.0));
-                p.rect_filled(tr, CornerRadius::same(16), fade(Color32::from_rgb(38, 38, 42), a));
-                p.rect_stroke(tr, CornerRadius::same(16), Stroke::new(1.0_f32, fade(Color32::from_white_alpha(36), a)), egui::StrokeKind::Inside);
+                p.rect_filled(tr, CornerRadius::same(theme::R_CARD), fade(Color32::from_rgb(38, 38, 42), a));
+                p.rect_stroke(tr, CornerRadius::same(theme::R_CARD), Stroke::new(1.0_f32, fade(Color32::from_white_alpha(36), a)), egui::StrokeKind::Inside);
                 p.text(pos2(tr.left() + 16.0, tr.center().y), Align2::LEFT_CENTER, if err { ic::ALERT_TRIANGLE } else { ic::CHECK }, icon_font(13.0), fade(if err { Color32::from_rgb(252, 211, 77) } else { Color32::from_rgb(74, 222, 128) }, a));
                 p.text(pos2(tr.left() + 34.0, tr.center().y), Align2::LEFT_CENTER, m, bold(12.0), fade(Color32::WHITE, a));
                 ui.ctx().request_repaint();
@@ -2355,7 +2359,7 @@ impl KonApp {
         let row = |y: f32, x: f32, wd: f32, h: f32| { let rr = Rect::from_min_size(pos2(x, y), vec2(wd, h)); pc.rect_filled(rr, CornerRadius::same(12), dim(12)); rr };
         let ctx_s = ui.ctx().clone();
         let section = |y: &mut f32, t: &str| {
-            let mut job = egui::text::LayoutJob::single_section(t.to_string(), egui::TextFormat { font_id: bold(10.5), color: dim(130), extra_letter_spacing: 1.05, ..Default::default() });
+            let mut job = egui::text::LayoutJob::single_section(t.to_string(), egui::TextFormat { font_id: bold(12.5), color: dim(189), extra_letter_spacing: 0.0, ..Default::default() });
             job.wrap.max_width = f32::INFINITY;
             let g = ctx_s.fonts_mut(|f| f.layout_job(job));
             pc.galley(pos2(area.left(), *y + 7.0 - g.size().y / 2.0), g, Color32::WHITE);
@@ -2412,12 +2416,12 @@ impl KonApp {
             pc.rect_stroke(fr, CornerRadius::same(8), Stroke::new(1.0_f32, if focused { fade(Color32::from_rgba_unmultiplied(129, 140, 248, 153), alpha) } else { dim(20) }), egui::StrokeKind::Inside);
             y += 32.0 + gap;
         }
-        pc.text(pos2(area.left(), y - 4.0 + 6.0), Align2::LEFT_CENTER, "Chaves criptografadas pelo Windows (DPAPI), só neste computador.", FontId::proportional(10.0), dim(122));
+        pc.text(pos2(area.left(), y - 4.0 + 6.0), Align2::LEFT_CENTER, "Chaves criptografadas pelo Windows (DPAPI), só neste computador.", FontId::proportional(10.0), dim(158));
         y += 12.0 + gap - 4.0;
         let half = (w - 8.0) / 2.0;
         for (k, label) in ["Modelo Gemini", "Modelo Claude"].iter().enumerate() {
             let x = area.left() + k as f32 * (half + 8.0);
-            pc.text(pos2(x, y + 7.0), Align2::LEFT_CENTER, *label, FontId::proportional(10.5), dim(140));
+            pc.text(pos2(x, y + 7.0), Align2::LEFT_CENTER, *label, FontId::proportional(10.5), dim(172));
             let fr = Rect::from_min_size(pos2(x, y + 18.0), vec2(half, 32.0));
             pc.rect_filled(fr, CornerRadius::same(8), dim(15));
             pc.rect_stroke(fr, CornerRadius::same(8), Stroke::new(1.0_f32, dim(20)), egui::StrokeKind::Inside);
@@ -2439,9 +2443,15 @@ impl KonApp {
         y += 36.0 + gap;
         }
         if sec == 1 {
+            let rr = row(y, area.left(), w, 44.0);
+            pc.text(pos2(rr.left() + 10.0, rr.center().y - 7.0), Align2::LEFT_CENTER, "Acabamento", FontId::proportional(12.0), dim(255));
+            pc.text(pos2(rr.left() + 10.0, rr.center().y + 9.0), Align2::LEFT_CENTER, if self.settings.finish == "preto" { "preto profundo" } else { "as cores do seu papel de parede, desfocadas" }, FontId::proportional(10.5), dim(158));
+            let mut fi = self.settings.finish.clone();
+            if vis(rr) && seg_h(ui, &pc, pos2(rr.right() - 10.0, rr.center().y), &[("Vidro", "vidro".to_string()), ("Preto", "preto".to_string())], &mut fi, alpha, "finish", 28.0, 11.5) { self.settings.finish = fi; self.settings.save(); }
+            y += 44.0 + gap;
         // ── NOTCH ──
         let rr = row(y, area.left(), w, 36.0);
-        pc.text(pos2(rr.left() + 10.0 + 7.0, rr.center().y), Align2::CENTER_CENTER, ic::MOUSE_POINTER_CLICK, icon_font(14.0), dim(128));
+        pc.text(pos2(rr.left() + 10.0 + 7.0, rr.center().y), Align2::CENTER_CENTER, ic::MOUSE_POINTER_CLICK, icon_font(14.0), dim(165));
         pc.text(pos2(rr.left() + 32.0, rr.center().y), Align2::LEFT_CENTER, "Abrir o painel", FontId::proportional(11.5), dim(255));
         let mut om = self.settings.open_mode.clone();
         let opts: [(&str, String); 3] = [("Passar o mouse", "hover".into()), ("Com atraso", "delay".into()), ("Clique", "click".into())];
@@ -2454,18 +2464,18 @@ impl KonApp {
         let opts: [(&str, String); 3] = [("P", "small".into()), ("M", "normal".into()), ("G", "large".into())];
         if vis(r1) && seg(ui, &pc, pos2(r1.right() - 10.0, r1.center().y), &opts, &mut ns, alpha, "nsize") { self.settings.notch_size = ns; self.settings.save(); }
         let r2 = row(y, area.left() + hw + 8.0, hw, 36.0);
-        pc.text(pos2(r2.left() + 10.0 + 6.5, r2.center().y), Align2::CENTER_CENTER, ic::MONITOR, icon_font(13.0), dim(128));
+        pc.text(pos2(r2.left() + 10.0 + 6.5, r2.center().y), Align2::CENTER_CENTER, ic::MONITOR, icon_font(13.0), dim(165));
         pc.text(pos2(r2.left() + 28.0, r2.center().y), Align2::LEFT_CENTER, "Tela", FontId::proportional(11.5), dim(255));
         let mut disp = self.settings.display.clone();
         let opts: [(&str, String); 2] = [("Principal", "primary".into()), ("Do mouse", "cursor".into())];
         if vis(r2) && seg(ui, &pc, pos2(r2.right() - 10.0, r2.center().y), &opts, &mut disp, alpha, "disp") { self.settings.display = disp; self.settings.save(); }
         y += 36.0 + gap;
-        let switch_rows: [(char, &str, &str, u8); 3] = [(ic::EYE_OFF, "Esconder em tela cheia", "jogos, vídeos e apresentações", 0), (ic::MINUS, "Linha fina sobre janelas maximizadas", "passe o mouse para ver o notch", 1), (ic::SHIELD_CHECK, "Fora de prints e compartilhamento de tela", "ligado, ele também some dos seus próprios prints", 2)];
+        let switch_rows: [(char, &str, &str, u8); 3] = [(ic::EYE_OFF, "Esconder em tela cheia", "jogos, vídeos e apresentações", 0), (ic::MINUS, "Linha fina sobre janelas maximizadas", "passe o mouse para ver a ilha", 1), (ic::SHIELD_CHECK, "Fora de prints e compartilhamento de tela", "ligado, ele também some dos seus próprios prints", 2)];
         for (icon, label, sub, k) in switch_rows {
             let rr = row(y, area.left(), w, 40.0);
-            pc.text(pos2(rr.left() + 10.0 + 6.5, rr.center().y), Align2::CENTER_CENTER, icon, icon_font(13.0), dim(128));
+            pc.text(pos2(rr.left() + 10.0 + 6.5, rr.center().y), Align2::CENTER_CENTER, icon, icon_font(13.0), dim(165));
             pc.text(pos2(rr.left() + 33.0, rr.center().y - 7.0), Align2::LEFT_CENTER, label, FontId::proportional(11.5), dim(255));
-            pc.text(pos2(rr.left() + 33.0, rr.center().y + 8.0), Align2::LEFT_CENTER, ellipsize_w(ui, sub, 10.0, w - 100.0), FontId::proportional(10.0), dim(122));
+            pc.text(pos2(rr.left() + 33.0, rr.center().y + 8.0), Align2::LEFT_CENTER, ellipsize_w(ui, sub, 10.0, w - 100.0), FontId::proportional(10.0), dim(158));
             let on = match k { 0 => self.settings.hide_fullscreen, 1 => self.settings.slim_over_max, _ => self.settings.hide_in_capture };
             if vis(rr) && toggle_c(ui, &pc, pos2(rr.right() - 10.0 - 19.0, rr.center().y), on, alpha, green).clicked() {
                 match k { 0 => self.settings.hide_fullscreen = !on, 1 => self.settings.slim_over_max = !on, _ => self.settings.hide_in_capture = !on }
@@ -2475,7 +2485,7 @@ impl KonApp {
         }
         // Cor
         let rr = row(y, area.left(), w, 36.0);
-        pc.text(pos2(rr.left() + 10.0, rr.center().y), Align2::LEFT_CENTER, "Cor", FontId::proportional(11.5), dim(255));
+        pc.text(pos2(rr.left() + 10.0, rr.center().y), Align2::LEFT_CENTER, "Cor de destaque", FontId::proportional(11.5), dim(255));
         let mut cx = rr.right() - 10.0 - 11.0;
         for (id, label, stops) in ACCENTS.iter().rev() {
             let c = pos2(cx, rr.center().y);
@@ -2494,31 +2504,18 @@ impl KonApp {
         pc.text(pos2(rr.left() + 10.0, rr.center().y), Align2::LEFT_CENTER, "Brilho", FontId::proportional(11.5), dim(255));
         let mut gl = self.settings.glow;
         if vis(rr) && slider(ui, &pc, Rect::from_min_max(pos2(rr.left() + 58.0, rr.top()), pos2(rr.right() - 10.0 - 36.0 - 10.0, rr.bottom())), &mut gl, 0.0, 1.5, 0.05, alpha, "glow") { self.settings.glow = gl; self.settings.save(); }
-        pc.text(pos2(rr.right() - 10.0, rr.center().y), Align2::RIGHT_CENTER, format!("{}%", (self.settings.glow * 100.0).round()), FontId::proportional(10.5), dim(128));
+        pc.text(pos2(rr.right() - 10.0, rr.center().y), Align2::RIGHT_CENTER, format!("{}%", (self.settings.glow * 100.0).round()), FontId::proportional(10.5), dim(165));
         y += 36.0 + gap;
         }
         if sec == 2 {
             // prévia grande e viva: segue o mouse e responde ao clique
-            let pv = row(y, area.left(), w, 128.0);
+            let pv = row(y, area.left(), w, 150.0);
             soft_glow(&pc.with_clip_rect(pv.intersect(area)), pv.center(), 110.0, 70.0, Color32::from_rgba_unmultiplied(129, 140, 248, 40));
             let rs = ui.interact(pv.intersect(area), ui.id().with("mpv"), Sense::click()).on_hover_text("Clique nele");
             if rs.clicked() { self.poke(); }
             self.look_at(ui, pv.center());
-            self.hero(ui, &pc, pv.center() + vec2(0.0, 12.0), 3.1, alpha);
-            y += 128.0 + gap;
-            let cw = (w - 8.0) / 2.0;
-            let t = ui.input(|i| i.time) as f32;
-            for (i, (_, id, label)) in mascot::BODIES.iter().enumerate() {
-                let rr = Rect::from_min_size(pos2(area.left() + i as f32 * (cw + 8.0), y), vec2(cw, 84.0));
-                let rs = ui.interact(rr.intersect(area), ui.id().with(("body", i)), Sense::click());
-                let on = self.settings.character == *id;
-                pc.rect_filled(rr, CornerRadius::same(14), dim(if on { 28 } else if rs.hovered() { 20 } else { 12 }));
-                pc.rect_stroke(rr, CornerRadius::same(14), Stroke::new(1.0_f32, dim(if on { 130 } else { 16 })), egui::StrokeKind::Inside);
-                mascot::draw(&pc, pos2(rr.center().x, rr.top() + 38.0), 1.5, Mood::Idle, Outfit::None, self.mascot_style_of(id), mascot::Pose { look: self.look, ..Default::default() }, t, alpha);
-                pc.text(pos2(rr.center().x, rr.bottom() - 13.0), Align2::CENTER_CENTER, *label, if on { bold(11.5) } else { FontId::proportional(11.5) }, dim(if on { 255 } else { 190 }));
-                if vis(rr) && rs.clicked() { self.settings.character = id.to_string(); self.settings.save(); self.hop(); }
-            }
-            y += 84.0 + gap;
+            self.hero(ui, &pc, pv.center() + vec2(0.0, 12.0), 3.9, alpha);
+            y += 150.0 + gap;
             let rr = row(y, area.left(), w, 40.0);
             pc.text(pos2(rr.left() + 12.0, rr.center().y), Align2::LEFT_CENTER, "Cor", FontId::proportional(12.0), dim(255));
             let mut cx = rr.right() - 22.0;
@@ -2540,10 +2537,10 @@ impl KonApp {
             y += 40.0 + gap;
             let rr = row(y, area.left(), w, 44.0);
             pc.text(pos2(rr.left() + 12.0, rr.center().y - 7.0), Align2::LEFT_CENTER, "Olhar segue o mouse", FontId::proportional(12.0), dim(255));
-            pc.text(pos2(rr.left() + 12.0, rr.center().y + 9.0), Align2::LEFT_CENTER, "desligue se quiser o mínimo de consumo", FontId::proportional(10.5), dim(130));
+            pc.text(pos2(rr.left() + 12.0, rr.center().y + 9.0), Align2::LEFT_CENTER, "desligue se quiser o mínimo de consumo", FontId::proportional(10.5), dim(165));
             if vis(rr) && toggle_c(ui, &pc, pos2(rr.right() - 29.0, rr.center().y), self.settings.eyes_follow, alpha, green).clicked() { self.settings.eyes_follow = !self.settings.eyes_follow; self.settings.save(); }
             y += 44.0 + gap + 4.0;
-            section(&mut y, "ROUPA");
+            section(&mut y, "Roupa");
         let cw = (w - 4.0 * 6.0) / 5.0;
         let mut items: Vec<(String, String, String)> = vec![("auto".into(), "Automática".into(), "muda com o que está acontecendo".into()), ("none".into(), "Sem roupa".into(), String::new())];
         items.extend(mascot::Outfit::ALL.iter().map(|o| (o.1.to_string(), o.2.to_string(), o.3.to_string())));
@@ -2579,13 +2576,13 @@ impl KonApp {
             if vis(rr) && slider(ui, &pc, srect, &mut v, 0.05, 1.0, 0.05, alpha, "svol") { self.settings.sound_vol = v; }
             if ui.input(|i| i.pointer.any_released()) && self.vol_dragging { self.vol_dragging = false; self.settings.save(); sounds::play("attention", &self.settings.sound_pack, self.settings.sound_vol); }
             if ui.ctx().is_being_dragged(ui.id().with(("slider", "svol"))) { self.vol_dragging = true; }
-            pc.text(pos2(rr.right() - 10.0, rr.center().y), Align2::RIGHT_CENTER, format!("{}%", (self.settings.sound_vol * 100.0).round()), FontId::proportional(10.5), dim(128));
+            pc.text(pos2(rr.right() - 10.0, rr.center().y), Align2::RIGHT_CENTER, format!("{}%", (self.settings.sound_vol * 100.0).round()), FontId::proportional(10.5), dim(165));
             y += 36.0 + gap;
         }
         let rr = row(y, area.left(), w, 40.0);
-        pc.text(pos2(rr.left() + 10.0 + 6.5, rr.center().y), Align2::CENTER_CENTER, ic::MOON, icon_font(13.0), dim(128));
+        pc.text(pos2(rr.left() + 10.0 + 6.5, rr.center().y), Align2::CENTER_CENTER, ic::MOON, icon_font(13.0), dim(165));
         pc.text(pos2(rr.left() + 33.0, rr.center().y - 7.0), Align2::LEFT_CENTER, "Não incomodar do Windows durante o Foco", FontId::proportional(11.5), dim(255));
-        pc.text(pos2(rr.left() + 33.0, rr.center().y + 8.0), Align2::LEFT_CENTER, "silencia notificações enquanto o timer roda", FontId::proportional(10.0), dim(122));
+        pc.text(pos2(rr.left() + 33.0, rr.center().y + 8.0), Align2::LEFT_CENTER, "silencia notificações enquanto o timer roda", FontId::proportional(10.0), dim(158));
         if vis(rr) && toggle_c(ui, &pc, pos2(rr.right() - 10.0 - 19.0, rr.center().y), self.settings.focus_dnd, alpha, green).clicked() { self.settings.focus_dnd = !self.settings.focus_dnd; self.settings.save(); }
         y += 40.0 + gap;
         }
@@ -2597,7 +2594,7 @@ impl KonApp {
         pc.text(sq.center(), Align2::CENTER_CENTER, ic::ASTERISK, icon_font(13.0), dim(255));
         pc.text(pos2(sq.right() + 12.0, rr.center().y - 7.0), Align2::LEFT_CENTER, "Claude Code", FontId::proportional(12.0), dim(255));
         let (msg, warn) = match &self.hooks_err { Some(e) => (e.clone(), true), None => (if self.hooks_on { "Conectado · ao vivo na página Claude".into() } else { "Adiciona hooks em ~/.claude/settings.json".into() }, false) };
-        pc.text(pos2(sq.right() + 12.0, rr.center().y + 8.0), Align2::LEFT_CENTER, ellipsize_w(ui, &msg, 10.0, w - 150.0), FontId::proportional(10.0), if warn { fade(Color32::from_rgba_unmultiplied(252, 211, 77, 204), alpha) } else { dim(122) });
+        pc.text(pos2(sq.right() + 12.0, rr.center().y + 8.0), Align2::LEFT_CENTER, ellipsize_w(ui, &msg, 10.0, w - 150.0), FontId::proportional(10.0), if warn { fade(Color32::from_rgba_unmultiplied(252, 211, 77, 204), alpha) } else { dim(158) });
         let mut rx = rr.right() - 8.0;
         if vis(rr) {
             let lbl = if self.hooks_on { "Desconectar" } else { "Conectar" };
@@ -2620,9 +2617,9 @@ impl KonApp {
             let ww = w - 20.0;
             let line_top = y - 4.0;
             let rr = row(y, x0, ww, 40.0);
-            pc.text(pos2(rr.left() + 10.0 + 6.5, rr.center().y), Align2::CENTER_CENTER, ic::SHIELD_CHECK, icon_font(13.0), dim(128));
-            pc.text(pos2(rr.left() + 33.0, rr.center().y - 7.0), Align2::LEFT_CENTER, "Aprovar pedidos do Claude pelo notch", FontId::proportional(11.5), dim(255));
-            pc.text(pos2(rr.left() + 33.0, rr.center().y + 8.0), Align2::LEFT_CENTER, "Negar / Permitir / Sempre, sem ir ao terminal", FontId::proportional(10.0), dim(122));
+            pc.text(pos2(rr.left() + 10.0 + 6.5, rr.center().y), Align2::CENTER_CENTER, ic::SHIELD_CHECK, icon_font(13.0), dim(165));
+            pc.text(pos2(rr.left() + 33.0, rr.center().y - 7.0), Align2::LEFT_CENTER, "Aprovar pedidos do Claude pela ilha", FontId::proportional(11.5), dim(255));
+            pc.text(pos2(rr.left() + 33.0, rr.center().y + 8.0), Align2::LEFT_CENTER, "Negar / Permitir / Sempre, sem ir ao terminal", FontId::proportional(10.0), dim(158));
             if vis(rr) && toggle_c(ui, &pc, pos2(rr.right() - 10.0 - 19.0, rr.center().y), self.settings.approvals, alpha, green).clicked() { self.settings.approvals = !self.settings.approvals; self.settings.save(); self.claude.lock().unwrap().approvals = self.settings.approvals; }
             y += 40.0 + 6.0;
             let rr = row(y, x0, ww, 36.0);
@@ -2635,16 +2632,16 @@ impl KonApp {
             y += gap;
         }
             if !self.hooks_on {
-                let mut job = egui::text::LayoutJob::single_section("Ao conectar, o Kon mostra na ilha o que o Claude Code está fazendo, toca um som quando ele termina e deixa você aprovar comandos sem voltar ao terminal. Nada sai do seu computador.".into(), egui::TextFormat { font_id: FontId::proportional(12.0), color: dim(150), line_height: Some(18.0), ..Default::default() });
+                let mut job = egui::text::LayoutJob::single_section("Ao conectar, o Kon mostra na ilha o que o Claude Code está fazendo, toca um som quando ele termina e deixa você aprovar comandos sem voltar ao terminal. Nada sai do seu computador.".into(), egui::TextFormat { font_id: FontId::proportional(12.0), color: dim(185), line_height: Some(18.0), ..Default::default() });
                 job.wrap.max_width = w; let g = ui.fonts_mut(|f| f.layout_job(job)); let gh = g.size().y; pc.galley(pos2(area.left(), y), g, Color32::WHITE); y += gh + gap;
             }
         }
         if sec == 6 {
-            section(&mut y, "AGENDA");
+            section(&mut y, "Agenda");
         // ── AGENDA ──
         let fr = Rect::from_min_size(pos2(area.left(), y), vec2(w, 32.0));
         pc.rect_filled(fr, CornerRadius::same(8), dim(15));
-        pc.text(pos2(fr.left() + 10.0 + 6.5, fr.center().y), Align2::CENTER_CENTER, ic::CALENDAR_CLOCK, icon_font(13.0), dim(130));
+        pc.text(pos2(fr.left() + 10.0 + 6.5, fr.center().y), Align2::CENTER_CENTER, ic::CALENDAR_CLOCK, icon_font(13.0), dim(165));
         let mut focused = false;
         if vis(fr) {
             if self.ics_in.is_none() { self.ics_in = Some(self.settings.ics_url.clone()); }
@@ -2664,13 +2661,13 @@ impl KonApp {
         pc.rect_stroke(fr, CornerRadius::same(8), Stroke::new(1.0_f32, if focused { fade(Color32::from_rgba_unmultiplied(129, 140, 248, 153), alpha) } else { dim(20) }), egui::StrokeKind::Inside);
         y += 32.0 + 4.0;
         let cs = self.cal_status();
-        let mut job = egui::text::LayoutJob::single_section(if cs.is_empty() { "No Google Agenda: Configurações › sua agenda › Endereço secreto em formato iCal. O Kon avisa 2 min antes e mostra o botão Entrar.".to_string() } else { cs.clone() }, egui::TextFormat { font_id: FontId::proportional(10.0), color: if cs.starts_with("Erro") { fade(Color32::from_rgba_unmultiplied(252, 211, 77, 204), alpha) } else { dim(122) }, line_height: Some(13.0), ..Default::default() });
+        let mut job = egui::text::LayoutJob::single_section(if cs.is_empty() { "No Google Agenda: Configurações › sua agenda › Endereço secreto em formato iCal. O Kon avisa 2 min antes e mostra o botão Entrar.".to_string() } else { cs.clone() }, egui::TextFormat { font_id: FontId::proportional(10.0), color: if cs.starts_with("Erro") { fade(Color32::from_rgba_unmultiplied(252, 211, 77, 204), alpha) } else { dim(158) }, line_height: Some(13.0), ..Default::default() });
         job.wrap.max_width = w;
         let g = ui.fonts_mut(|f| f.layout_job(job));
         let gh = g.size().y;
         pc.galley(pos2(area.left(), y), g, Color32::WHITE);
         y += gh + gap;
-            section(&mut y, "CLIMA");
+            section(&mut y, "Clima");
         // Local
         let rr = row(y, area.left(), w, 36.0);
         pc.text(pos2(rr.left() + 10.0 + 7.0, rr.center().y), Align2::CENTER_CENTER, ic::MAP_PIN, icon_font(14.0), fade(Color32::from_rgba_unmultiplied(110, 231, 183, 204), alpha));
@@ -2691,7 +2688,7 @@ impl KonApp {
                 let rr = row(y, area.left(), w, 48.0);
                 pc.text(pos2(rr.left() + 14.0, rr.center().y - 8.0), Align2::LEFT_CENTER, what, FontId::proportional(12.5), dim(255));
                 let bad = taken.contains(&k);
-                pc.text(pos2(rr.left() + 14.0, rr.center().y + 9.0), Align2::LEFT_CENTER, if bad { "em uso por outro programa: feche-o e abra o Kon de novo" } else { sub }, FontId::proportional(10.5), if bad { Color32::from_rgb(252, 211, 77) } else { dim(130) });
+                pc.text(pos2(rr.left() + 14.0, rr.center().y + 9.0), Align2::LEFT_CENTER, if bad { "em uso por outro programa: feche-o e abra o Kon de novo" } else { sub }, FontId::proportional(10.5), if bad { Color32::from_rgb(252, 211, 77) } else { dim(165) });
                 let mut kx = rr.right() - 12.0;
                 for key in [k, "Alt", "Ctrl"] {
                     let kw = text_w(ui, key, 11.0) + 16.0; let kr = Rect::from_min_size(pos2(kx - kw, rr.center().y - 12.0), vec2(kw, 24.0));
@@ -2709,7 +2706,7 @@ impl KonApp {
         }
         y += 36.0 + gap;
         let rr = row(y, area.left(), w, 40.0);
-        pc.text(pos2(rr.left() + 10.0 + 6.5, rr.center().y), Align2::CENTER_CENTER, ic::REFRESH_CW, icon_font(13.0), dim(128));
+        pc.text(pos2(rr.left() + 10.0 + 6.5, rr.center().y), Align2::CENTER_CENTER, ic::REFRESH_CW, icon_font(13.0), dim(165));
         pc.text(pos2(rr.left() + 33.0, rr.center().y - 7.0), Align2::LEFT_CENTER, format!("Kon {} · atualizar sozinho", env!("CARGO_PKG_VERSION")), FontId::proportional(11.5), dim(255));
         let (ust, ucol) = self.update_status_text();
         pc.text(pos2(rr.left() + 33.0, rr.center().y + 8.0), Align2::LEFT_CENTER, ellipsize_w(ui, &ust, 10.0, w - 150.0), FontId::proportional(10.0), fade(ucol, alpha));
@@ -2753,8 +2750,7 @@ impl KonApp {
     }
 
     /* ───────── mascote ───────── */
-    fn mascot_style(&self) -> mascot::Style { self.mascot_style_of(&self.settings.character) }
-    fn mascot_style_of(&self, id: &str) -> mascot::Style { mascot::Style { accent: ACCENTS.iter().find(|a| a.0 == self.settings.accent).map_or(ACCENTS[0].2, |a| a.2), ..mascot::Style::from_ids(id, &self.settings.mascot_color, &self.settings.mascot_eyes) } }
+    fn mascot_style(&self) -> mascot::Style { mascot::Style::from_ids(&self.settings.mascot_color, &self.settings.mascot_eyes) }
     fn hop(&mut self) { self.hop_at = Some(Instant::now()); }
     /// Clique no mascote: ele pula feliz; cutucado demais, fica tonto.
     fn poke(&mut self) {
@@ -2779,20 +2775,34 @@ impl KonApp {
     fn hero(&self, ui: &egui::Ui, p: &egui::Painter, c: Pos2, size: f32, a: f32) {
         let pose0 = self.pose(ui, c);
         let foot = c.y + 2.1 * 5.0 * size;
+        let hop_k = (2.6 / size).min(1.0); // grande, pula proporcionalmente menos para não sair da ilha
         for k in 0..6 { let f = (1.0 - pose0.hop * 0.35) * (1.0 - k as f32 * 0.13); p.add(Shape::ellipse_filled(pos2(c.x, foot + 2.5 * size), vec2(12.5 * size * f, 1.9 * size * f), fade(Color32::BLACK, a * 0.13))); }
         let base = { let m = self.media.snapshot(); self.compact_mood(&m) };
         let mood = self.hero_mood(base);
         let t = ui.input(|i| i.time) as f32;
-        let mut pose = pose0;
+        let mut pose = pose0; pose.hop *= hop_k;
         // respiração: o corpo sobe e desce bem de leve
-        pose.squash += (t * std::f32::consts::TAU / 3.4).sin() * 0.018;
+        if !calm() { pose.squash += (t * std::f32::consts::TAU / 3.4).sin() * 0.018; }
         let to = (self.blink_at + Duration::from_millis(140)).saturating_duration_since(Instant::now()).as_secs_f32();
         if to < 0.14 { pose.blink = 1.0 - (2.0 * (0.14 - to) / 0.14 - 1.0).abs(); }
         mascot::draw(p, c, size, mood, self.outfit(), self.mascot_style(), pose, t, a);
         ui.ctx().request_repaint_after(Duration::from_millis(33));
     }
+    /// Vidro: envia a imagem nova para a placa de vídeo e acha a posição da janela dentro do monitor.
+    fn glass_tick(&mut self, ctx: &egui::Context) {
+        let Some(g) = self.glass.lock().unwrap().clone() else { return };
+        if self.glass_tex.as_ref().map_or(true, |t| t.0 != g.gen) {
+            let img = egui::ColorImage::from_rgba_unmultiplied(g.size, &g.rgba);
+            self.glass_tex = Some((g.gen, ctx.load_texture("vidro", img, egui::TextureOptions::LINEAR)));
+        }
+        if let Some((x, y)) = crate::platform::window_origin() {
+            let k = ctx.pixels_per_point(); let (w, h) = (g.wall.w as f32, g.wall.h as f32);
+            self.glass_uv = [k / w, (x - g.wall.x) as f32 / w, k / h, (y - g.wall.y) as f32 / h];
+        }
+    }
     /// Uma vez por quadro: molas do mascote, resultado do Ctrl+Alt+R e fechar o Perguntar vazio ao clicar fora.
     fn after_input(&mut self, ctx: &egui::Context) {
+        self.glass_tick(ctx);
         let now = Instant::now();
         let dt = ctx.input(|i| i.stable_dt).min(0.04);
         if self.view != self.last_view { self.last_view = self.view; self.squash.vel += 2.2; }
@@ -2905,17 +2915,17 @@ impl KonApp {
         let y0 = body.top() + 9.0;
         p.text(pos2(body.left(), y0), Align2::LEFT_CENTER, "Arquivos", bold(15.0), fade(Color32::WHITE, alpha));
         let sub = if n == 0 { "gaveta vazia".to_string() } else { format!("{n} {}", if n == 1 { "item guardado" } else { "itens guardados" }) };
-        p.text(pos2(body.left() + text_w(ui, "Arquivos", 15.0) + 8.0, y0 + 1.0), Align2::LEFT_CENTER, sub, FontId::proportional(11.5), fade(Color32::from_white_alpha(122), alpha));
-        p.text(pos2(body.right(), y0), Align2::RIGHT_CENTER, if cfg!(windows) { "Arraste para fora para usar · nada é enviado para IA" } else { "Clique duas vezes para abrir · nada é enviado para IA" }, FontId::proportional(10.5), fade(Color32::from_white_alpha(122), alpha));
+        p.text(pos2(body.left() + text_w(ui, "Arquivos", 15.0) + 8.0, y0 + 1.0), Align2::LEFT_CENTER, sub, FontId::proportional(11.5), fade(Color32::from_white_alpha(158), alpha));
+        p.text(pos2(body.right(), y0), Align2::RIGHT_CENTER, if cfg!(windows) { "Arraste para fora para usar · nada é enviado para IA" } else { "Clique duas vezes para abrir · nada é enviado para IA" }, FontId::proportional(10.5), fade(Color32::from_white_alpha(158), alpha));
         let area = Rect::from_min_max(pos2(body.left(), body.top() + 26.0), body.max);
         let dragging = ui.ctx().input(|i| !i.raw.hovered_files.is_empty());
         if n == 0 || dragging {
-            if dragging { p.rect_filled(area, CornerRadius::same(16), fade(Color32::from_white_alpha(10), alpha)); }
+            if dragging { p.rect_filled(area, CornerRadius::same(theme::R_CARD), fade(Color32::from_white_alpha(10), alpha)); }
             dashed_rr(&p, area, 16.0, fade(Color32::from_white_alpha(if dragging { 90 } else { 38 }), alpha));
             let c = area.center();
-            p.text(pos2(c.x, c.y - 20.0), Align2::CENTER_CENTER, ic::DOWNLOAD, icon_font(20.0), fade(Color32::from_white_alpha(122), alpha));
+            p.text(pos2(c.x, c.y - 20.0), Align2::CENTER_CENTER, ic::DOWNLOAD, icon_font(20.0), fade(Color32::from_white_alpha(158), alpha));
             p.text(pos2(c.x, c.y + 2.0), Align2::CENTER_CENTER, if dragging { "Solte para guardar" } else { "Arraste arquivos ou pastas até a ilha" }, FontId::proportional(13.0), fade(Color32::from_white_alpha(178), alpha));
-            p.text(pos2(c.x, c.y + 20.0), Align2::CENTER_CENTER, "Eles ficam guardados aqui até você remover", FontId::proportional(11.0), fade(Color32::from_white_alpha(122), alpha));
+            p.text(pos2(c.x, c.y + 20.0), Align2::CENTER_CENTER, "Eles ficam guardados aqui até você remover", FontId::proportional(11.0), fade(Color32::from_white_alpha(158), alpha));
             return;
         }
         let cols = 2; let gap = 6.0; let row_h = 46.0;
@@ -2946,7 +2956,7 @@ impl KonApp {
             let kind = if it.ext == "folder" { "Pasta".to_string() } else { it.ext.to_uppercase() };
             let meta = if it.missing { "não encontrado".to_string() } else { [kind, stash::fmt_size(it.size)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ") };
             pc.text(pos2(tx, r.center().y - 8.0), Align2::LEFT_CENTER, ellipsize_w(ui, &it.name, 12.5, maxw), FontId::proportional(12.5), fade(Color32::WHITE, a));
-            pc.text(pos2(tx, r.center().y + 9.0), Align2::LEFT_CENTER, ellipsize_w(ui, &meta, 10.5, maxw), FontId::proportional(10.5), fade(Color32::from_white_alpha(122), a));
+            pc.text(pos2(tx, r.center().y + 9.0), Align2::LEFT_CENTER, ellipsize_w(ui, &meta, 10.5, maxw), FontId::proportional(10.5), fade(Color32::from_white_alpha(158), a));
             let mut bx = r.right() - 6.0 - 12.0;
             let mut any_btn = false;
             for (k, icon) in [(2u8, ic::TRASH_2), (1, ic::FOLDER_OPEN), (0, ic::EXTERNAL_LINK)] {
@@ -2992,7 +3002,7 @@ impl KonApp {
         let tx = hx + if self.clip_q.is_some() { 248.0 } else { text_w(ui, "Área de transferência", 15.0) + 8.0 };
         let n = list.len();
         let sub = if self.clip_q.is_some() { format!("{n} de {all_n}") } else if on { format!("{n} {} · senhas são ignoradas", if n == 1 { "item" } else { "itens" }) } else { "pausado".into() };
-        p.text(pos2(tx, y0 + 1.0), Align2::LEFT_CENTER, sub, FontId::proportional(11.0), fade(Color32::from_white_alpha(122), alpha));
+        p.text(pos2(tx, y0 + 1.0), Align2::LEFT_CENTER, sub, FontId::proportional(11.0), fade(Color32::from_white_alpha(158), alpha));
         let mut rx = body.right();
         if list.iter().any(|c| !c.pinned) {
             let w = text_w(ui, "Limpar", 11.0) + 34.0;
@@ -3007,15 +3017,15 @@ impl KonApp {
         if toggle_c(ui, &p, pos2(rx - 18.0, y0), on, alpha, teal).clicked() {
             clipboard::set_on(&self.clips, !on); self.settings.clipboard_on = !on; self.settings.save();
         }
-        p.text(pos2(rx - 42.0, y0), Align2::RIGHT_CENTER, "Gravar", FontId::proportional(10.5), fade(Color32::from_white_alpha(130), alpha));
+        p.text(pos2(rx - 42.0, y0), Align2::RIGHT_CENTER, "Gravar", FontId::proportional(10.5), fade(Color32::from_white_alpha(165), alpha));
         let _ = teal;
         let area = Rect::from_min_max(pos2(body.left(), body.top() + 26.0), body.max);
         if list.is_empty() {
             dashed_rr(&p, area, 16.0, fade(Color32::from_white_alpha(38), alpha));
             let c = area.center();
-            p.text(pos2(c.x, c.y - 20.0), Align2::CENTER_CENTER, ic::CLIPBOARD_LIST, icon_font(20.0), fade(Color32::from_white_alpha(122), alpha));
+            p.text(pos2(c.x, c.y - 20.0), Align2::CENTER_CENTER, ic::CLIPBOARD_LIST, icon_font(20.0), fade(Color32::from_white_alpha(158), alpha));
             p.text(pos2(c.x, c.y + 2.0), Align2::CENTER_CENTER, if all_n > 0 { "Nada encontrado" } else { "Copie qualquer texto e ele aparece aqui" }, FontId::proportional(13.0), fade(Color32::from_white_alpha(178), alpha));
-            p.text(pos2(c.x, c.y + 20.0), Align2::CENTER_CENTER, "Fica só neste computador", FontId::proportional(11.0), fade(Color32::from_white_alpha(122), alpha));
+            p.text(pos2(c.x, c.y + 20.0), Align2::CENTER_CENTER, "Fica só neste computador", FontId::proportional(11.0), fade(Color32::from_white_alpha(158), alpha));
             return;
         }
         // lista com rolagem
@@ -3056,7 +3066,7 @@ impl KonApp {
                     bx -= 26.0;
                 }
             }
-            pc.text(pos2(bx - 2.0, r.center().y), Align2::RIGHT_CENTER, hm, FontId::proportional(10.0), fade(Color32::from_white_alpha(122), alpha));
+            pc.text(pos2(bx - 2.0, r.center().y), Align2::RIGHT_CENTER, hm, FontId::proportional(10.0), fade(Color32::from_white_alpha(158), alpha));
             if resp.clicked() && act_pin.is_none() && act_rm.is_none() { act_copy = Some(c.id); }
         }
         if let Some(id) = act_rm { clipboard::remove(&self.clips, id); }
@@ -3067,7 +3077,7 @@ impl KonApp {
     fn page_system(&mut self, ui: &mut egui::Ui, body: Rect, alpha: f32) {
         let s = self.sys.lock().unwrap().clone();
         let p = ui.painter().clone();
-        if s.mem_total == 0 { p.text(body.center(), Align2::CENTER_CENTER, "Lendo o sistema…", FontId::proportional(12.0), fade(Color32::from_white_alpha(130), alpha)); return; }
+        if s.mem_total == 0 { p.text(body.center(), Align2::CENTER_CENTER, "Lendo o sistema…", FontId::proportional(12.0), fade(Color32::from_white_alpha(165), alpha)); return; }
         let gap = 10.0;
         let half = (body.width() - gap) / 2.0;
         let lft = Rect::from_min_size(body.min, vec2(half, body.height()));
@@ -3078,8 +3088,8 @@ impl KonApp {
         let m1 = Rect::from_min_size(col2.min, vec2(col2.width(), (body.height() - 8.0) / 2.0));
         let m2 = Rect::from_min_max(pos2(col2.left(), m1.bottom() + 8.0), col2.max);
         for r in [c1, m1, m2, rgt] {
-            p.rect_filled(r, CornerRadius::same(16), fade(Color32::from_white_alpha(8), alpha));
-            p.rect_stroke(r, CornerRadius::same(16), Stroke::new(1.0_f32, fade(Color32::from_white_alpha(25), alpha)), egui::StrokeKind::Inside);
+            p.rect_filled(r, CornerRadius::same(theme::R_CARD), fade(Color32::from_white_alpha(8), alpha));
+            p.rect_stroke(r, CornerRadius::same(theme::R_CARD), Stroke::new(1.0_f32, fade(Color32::from_white_alpha(25), alpha)), egui::StrokeKind::Inside);
         }
         let comma = |x: String| x.replace('.', ",");
         let level = |v: f32, hi: f32, mid: f32| if v >= hi { Color32::from_rgb(248, 113, 113) } else if v >= mid { Color32::from_rgb(251, 191, 36) } else { Color32::from_rgb(52, 211, 153) };
@@ -3089,37 +3099,37 @@ impl KonApp {
         p.circle_stroke(rc, 26.0, Stroke::new(5.0_f32, fade(Color32::from_white_alpha(25), alpha)));
         arc(&p, rc, 26.0, (cpu / 100.0).clamp(0.0, 1.0), Stroke::new(5.0_f32, fade(level(cpu, 90.0, 70.0), alpha)));
         p.text(rc, Align2::CENTER_CENTER, format!("{cpu:.0}%"), bold(14.0), fade(Color32::WHITE, alpha));
-        p.text(pos2(c1.center().x, rc.y + 44.0), Align2::CENTER_CENTER, format!("CPU · {} núcleos", s.cores), FontId::proportional(10.5), fade(Color32::from_white_alpha(130), alpha));
+        p.text(pos2(c1.center().x, rc.y + 44.0), Align2::CENTER_CENTER, format!("CPU · {} núcleos", s.cores), FontId::proportional(10.5), fade(Color32::from_white_alpha(165), alpha));
         // memória e disco
         let gbs = |b: u64| comma(format!("{:.1}", b as f64 / 1_073_741_824.0));
         let mem_pct = (100.0 * s.mem_used as f32 / s.mem_total as f32).round();
         let disk_pct = if s.disk_total > 0 { (100.0 * (s.disk_total - s.disk_free) as f32 / s.disk_total as f32).round() } else { 0.0 };
         for (r, icon, title, pct, sub) in [(m1, ic::MEMORY_STICK, "Memória", mem_pct, format!("{} de {} GB", gbs(s.mem_used), gbs(s.mem_total))), (m2, ic::HARD_DRIVE, "Disco C:", disk_pct, format!("{} GB livres", gbs(s.disk_free)))] {
             let y = r.top() + 18.0;
-            p.text(pos2(r.left() + 12.0, y), Align2::LEFT_CENTER, icon, icon_font(11.0), fade(Color32::from_white_alpha(128), alpha));
-            p.text(pos2(r.left() + 27.0, y), Align2::LEFT_CENTER, title, FontId::proportional(10.5), fade(Color32::from_white_alpha(128), alpha));
+            p.text(pos2(r.left() + 12.0, y), Align2::LEFT_CENTER, icon, icon_font(11.0), fade(Color32::from_white_alpha(165), alpha));
+            p.text(pos2(r.left() + 27.0, y), Align2::LEFT_CENTER, title, FontId::proportional(10.5), fade(Color32::from_white_alpha(165), alpha));
             p.text(pos2(r.right() - 12.0, y), Align2::RIGHT_CENTER, format!("{pct:.0}%"), FontId::proportional(10.5), fade(Color32::from_white_alpha(204), alpha));
             let t = Rect::from_min_size(pos2(r.left() + 12.0, y + 10.0), vec2(r.width() - 24.0, 4.0));
             p.rect_filled(t, CornerRadius::same(2), fade(Color32::from_white_alpha(25), alpha));
             p.rect_filled(Rect::from_min_size(t.min, vec2(t.width() * (pct / 100.0).clamp(0.0, 1.0), 4.0)), CornerRadius::same(2), fade(level(pct, 90.0, 75.0), alpha));
-            p.text(pos2(r.left() + 12.0, y + 26.0), Align2::LEFT_CENTER, sub, FontId::proportional(10.5), fade(Color32::from_white_alpha(122), alpha));
+            p.text(pos2(r.left() + 12.0, y + 26.0), Align2::LEFT_CENTER, sub, FontId::proportional(10.5), fade(Color32::from_white_alpha(158), alpha));
         }
         // mais pesados
         let y0 = rgt.top() + 18.0;
-        p.text(pos2(rgt.left() + 12.0, y0), Align2::LEFT_CENTER, "MAIS PESADOS AGORA", bold(10.0), fade(Color32::from_white_alpha(122), alpha));
-        p.text(pos2(rgt.right() - 12.0, y0), Align2::RIGHT_CENTER, format!("ligado há {}h{:02}", s.uptime_s / 3600, (s.uptime_s % 3600) / 60), FontId::proportional(10.0), fade(Color32::from_white_alpha(122), alpha));
+        p.text(pos2(rgt.left() + 12.0, y0), Align2::LEFT_CENTER, "Mais pesados agora", bold(11.0), fade(Color32::from_white_alpha(158), alpha));
+        p.text(pos2(rgt.right() - 12.0, y0), Align2::RIGHT_CENTER, format!("ligado há {}h{:02}", s.uptime_s / 3600, (s.uptime_s % 3600) / 60), FontId::proportional(10.0), fade(Color32::from_white_alpha(158), alpha));
         for (i, pr) in s.top.iter().take(4).enumerate() {
             let y = y0 + 24.0 + i as f32 * 20.0;
             let cx = rgt.right() - 12.0; let mx = cx - 52.0;
             p.text(pos2(rgt.left() + 12.0, y), Align2::LEFT_CENTER, ellipsize_w(ui, &pr.name, 11.5, mx - 64.0 - rgt.left()), FontId::proportional(11.5), fade(Color32::WHITE, alpha));
             let mem = if pr.mem_mb >= 1024 { format!("{} GB", comma(format!("{:.1}", pr.mem_mb as f64 / 1024.0))) } else { format!("{} MB", pr.mem_mb) };
-            p.text(pos2(mx, y), Align2::RIGHT_CENTER, mem, FontId::proportional(11.5), fade(Color32::from_white_alpha(128), alpha));
+            p.text(pos2(mx, y), Align2::RIGHT_CENTER, mem, FontId::proportional(11.5), fade(Color32::from_white_alpha(165), alpha));
             let cc = if pr.cpu >= 50.0 { Color32::from_rgb(252, 165, 165) } else if pr.cpu >= 20.0 { Color32::from_rgb(252, 211, 77) } else { Color32::from_white_alpha(204) };
             p.text(pos2(cx, y), Align2::RIGHT_CENTER, format!("{}%", comma(format!("{:.1}", pr.cpu))), FontId::proportional(11.5), fade(cc, alpha));
         }
-        if s.top.is_empty() { p.text(pos2(rgt.left() + 12.0, y0 + 24.0), Align2::LEFT_CENTER, "Calculando…", FontId::proportional(11.0), fade(Color32::from_white_alpha(122), alpha)); }
+        if s.top.is_empty() { p.text(pos2(rgt.left() + 12.0, y0 + 24.0), Align2::LEFT_CENTER, "Calculando…", FontId::proportional(11.0), fade(Color32::from_white_alpha(158), alpha)); }
         let by = rgt.bottom() - 22.0;
-        let mut job = egui::text::LayoutJob::single_section("Avisa no notch se a CPU ou a memória ficarem no limite por 30 s".into(), egui::TextFormat { font_id: FontId::proportional(10.0), color: fade(Color32::from_white_alpha(122), alpha), ..Default::default() });
+        let mut job = egui::text::LayoutJob::single_section("Avisa na ilha se a CPU ou a memória ficarem no limite por 30 s".into(), egui::TextFormat { font_id: FontId::proportional(10.0), color: fade(Color32::from_white_alpha(158), alpha), ..Default::default() });
         job.wrap.max_width = rgt.width() - 80.0;
         let g = ui.fonts_mut(|f| f.layout_job(job));
         p.galley(pos2(rgt.left() + 12.0, by - g.size().y / 2.0), g, Color32::WHITE);
@@ -3139,12 +3149,12 @@ impl KonApp {
         for k in 0..16 { pc.circle_filled(pos2(body.left() + 30.0, body.top() + 30.0), 110.0 - k as f32 * 6.5, fade(Color32::from_rgba_unmultiplied(14, 165, 233, 3), alpha)); }
         let x = body.left() + 12.0;
         let top = body.center().y - 72.0;
-        p.text(pos2(x, top), Align2::LEFT_CENTER, "ÁGUA", bold(10.0), fade(Color32::from_rgba_unmultiplied(186, 230, 253, 178), alpha));
+        p.text(pos2(x, top), Align2::LEFT_CENTER, "Água", bold(10.0), fade(Color32::from_rgba_unmultiplied(186, 230, 253, 178), alpha));
         let n = w.to_string();
         p.text(pos2(x, top + 54.0), Align2::LEFT_BOTTOM, &n, bold(44.0), fade(Color32::WHITE, alpha));
-        p.text(pos2(x + text_w(ui, &n, 44.0) + 6.0, top + 49.0), Align2::LEFT_BOTTOM, "/ 8 copos", FontId::proportional(15.0), fade(Color32::from_white_alpha(130), alpha));
+        p.text(pos2(x + text_w(ui, &n, 44.0) + 6.0, top + 49.0), Align2::LEFT_BOTTOM, "/ 8 copos", FontId::proportional(15.0), fade(Color32::from_white_alpha(165), alpha));
         let ml = |v: u32| { let s = v.to_string(); if s.len() > 3 { format!("{}.{}", &s[..s.len() - 3], &s[s.len() - 3..]) } else { s } };
-        p.text(pos2(x, top + 66.0), Align2::LEFT_CENTER, format!("{} ml de 2.000 ml", ml(w * 250)), FontId::proportional(12.0), fade(Color32::from_white_alpha(130), alpha));
+        p.text(pos2(x, top + 66.0), Align2::LEFT_CENTER, format!("{} ml de 2.000 ml", ml(w * 250)), FontId::proportional(12.0), fade(Color32::from_white_alpha(165), alpha));
         for i in 0..8u32 {
             let sx = (body.width() - 150.0) / 8.0;
             let r = Rect::from_min_size(pos2(x + i as f32 * sx, top + 88.0), vec2(36.0, 46.0));
@@ -3175,7 +3185,7 @@ impl KonApp {
         let p = ui.painter().clone();
         let y0 = body.top() + 9.0;
         p.text(pos2(body.left(), y0), Align2::LEFT_CENTER, "Atalhos", bold(15.0), fade(Color32::WHITE, alpha));
-        p.text(pos2(body.left() + text_w(ui, "Atalhos", 15.0) + 8.0, y0 + 1.0), Align2::LEFT_CENTER, if self.quick.is_empty() { "seus apps, pastas, sites e comandos" } else { "um clique para abrir" }, FontId::proportional(11.0), fade(Color32::from_white_alpha(122), alpha));
+        p.text(pos2(body.left() + text_w(ui, "Atalhos", 15.0) + 8.0, y0 + 1.0), Align2::LEFT_CENTER, if self.quick.is_empty() { "seus apps, pastas, sites e comandos" } else { "um clique para abrir" }, FontId::proportional(11.0), fade(Color32::from_white_alpha(158), alpha));
         let mut rx = body.right();
         if self.qform.is_none() {
             if small_pill(ui, &p, &mut rx, y0, Some(ic::PLUS), "Adicionar", false, alpha) { self.qform = Some(("app".into(), String::new(), String::new())); self.qedit = false; }
@@ -3222,7 +3232,7 @@ impl KonApp {
                 if pill(ui, &p, pr, "Escolher…", false, alpha).clicked() { if let Some(x) = quick::pick(kind == "folder") { target = x; } }
             }
             let by = area.bottom() - 14.0;
-            p.text(pos2(area.left(), by), Align2::LEFT_CENTER, if kind == "cmd" { "O comando abre numa janela do Prompt para você ver a saída." } else { "Enter para salvar · Esc cancela" }, FontId::proportional(10.5), fade(Color32::from_white_alpha(122), alpha));
+            p.text(pos2(area.left(), by), Align2::LEFT_CENTER, if kind == "cmd" { "O comando abre numa janela do Prompt para você ver a saída." } else { "Enter para salvar · Esc cancela" }, FontId::proportional(10.5), fade(Color32::from_white_alpha(158), alpha));
             let mut bx = area.right();
             let save = small_pill(ui, &p, &mut bx, by, None, "Salvar", true, alpha) || ui.input(|i| i.key_pressed(egui::Key::Enter));
             let cancel = small_pill(ui, &p, &mut bx, by, None, "Cancelar", false, alpha) || ui.input(|i| i.key_pressed(egui::Key::Escape));
@@ -3236,9 +3246,9 @@ impl KonApp {
         if self.quick.is_empty() {
             dashed_rr(&p, area, 16.0, fade(Color32::from_white_alpha(38), alpha));
             let c = area.center();
-            p.text(pos2(c.x, c.y - 20.0), Align2::CENTER_CENTER, ic::ZAP, icon_font(20.0), fade(Color32::from_white_alpha(122), alpha));
+            p.text(pos2(c.x, c.y - 20.0), Align2::CENTER_CENTER, ic::ZAP, icon_font(20.0), fade(Color32::from_white_alpha(158), alpha));
             p.text(pos2(c.x, c.y + 2.0), Align2::CENTER_CENTER, "Adicione o que você abre todo dia", FontId::proportional(13.0), fade(Color32::from_white_alpha(178), alpha));
-            p.text(pos2(c.x, c.y + 20.0), Align2::CENTER_CENTER, "Programas, pastas de obra, sites e até comandos", FontId::proportional(11.0), fade(Color32::from_white_alpha(122), alpha));
+            p.text(pos2(c.x, c.y + 20.0), Align2::CENTER_CENTER, "Programas, pastas de obra, sites e até comandos", FontId::proportional(11.0), fade(Color32::from_white_alpha(158), alpha));
             return;
         }
         let gap = 6.0; let cw = (area.width() - 4.0 * gap) / 5.0; let ch = 72.0;
@@ -3301,7 +3311,7 @@ impl KonApp {
             Some(c) => c.1.to_string(),
             None => w.as_ref().filter(|w| w.loc_id == "auto").map_or("localizando…".to_string(), |w| format!("{} · atual", w.city)),
         };
-        p.text(pos2(fx + 15.0 + 5.0, hy), Align2::LEFT_CENTER, label, FontId::proportional(13.0), white(130));
+        p.text(pos2(fx + 15.0 + 5.0, hy), Align2::LEFT_CENTER, label, FontId::proportional(13.0), white(165));
         // relógio da cidade escolhida
         let tz = weather::BR_CITIES.iter().find(|c| c.0 == self.settings.loc_id).map(|c| c.4);
         let clock = match tz.and_then(|t| t.parse::<chrono_tz::Tz>().ok()) { Some(z) => chrono::Utc::now().with_timezone(&z).format("%H:%M").to_string(), None => chrono::Local::now().format("%H:%M").to_string() };
@@ -3336,7 +3346,7 @@ impl KonApp {
         let w = w.filter(|w| w.loc_id == self.settings.loc_id);
         let body = area.shrink2(vec2(28.0, 0.0));
         let lw = (body.width() - 8.0) * 0.4;
-        let (txt, icon) = w.map(|w| weather::wmo(w.code, w.is_day)).unwrap_or(("Carregando o clima…", ic::CLOUD));
+        let (txt, icon) = w.map(|w| weather::wmo(w.code, w.is_day)).unwrap_or((if self.page_at.elapsed() > Duration::from_secs(15) { "Sem conexão, tentando de novo" } else { "Carregando o clima…" }, ic::CLOUD));
         let mins = |iso: &str| iso.get(11..16).and_then(|h| Some(h[..2].parse::<f32>().ok()? * 60.0 + h[3..].parse::<f32>().ok()?));
         let (rise, set, nowm) = w.map(|w| (mins(&w.sunrise).unwrap_or(360.0), mins(&w.sunset).unwrap_or(1080.0), mins(&w.now_iso).unwrap_or(720.0))).unwrap_or((360.0, 1080.0, { use chrono::Timelike; let n = chrono::Local::now(); (n.hour() * 60 + n.minute()) as f32 }));
         let sun_t = (nowm - rise) / (set - rise).max(1.0);
@@ -3345,7 +3355,7 @@ impl KonApp {
         p.text(pos2(body.left(), cy - 33.0), Align2::LEFT_CENTER, icon, icon_font(30.0), fade(if day { Color32::from_rgb(252, 211, 77) } else { Color32::from_rgb(199, 210, 254) }, alpha));
         p.text(pos2(body.left() + 40.0, cy - 33.0), Align2::LEFT_CENTER, w.map_or("--°".into(), |w| format!("{}°", w.temp)), bold(44.0), white(255));
         p.text(pos2(body.left(), cy + 2.0), Align2::LEFT_CENTER, ellipsize_w(ui, txt, 13.0, lw), FontId::proportional(13.0), white(255));
-        p.text(pos2(body.left(), cy + 19.0), Align2::LEFT_CENTER, w.map_or(String::new(), |w| format!("Máx {}° · Mín {}°", w.max, w.min)), FontId::proportional(11.5), white(130));
+        p.text(pos2(body.left(), cy + 19.0), Align2::LEFT_CENTER, w.map_or(String::new(), |w| format!("Máx {}° · Mín {}°", w.max, w.min)), FontId::proportional(11.5), white(165));
         let mut x = body.left();
         let chips = [(ic::THERMOMETER, w.map(|w| format!("{}°", w.feels)), "Sensação"), (ic::DROPLETS, w.map(|w| format!("{}%", w.humidity)), "Umidade"), (ic::WIND, w.map(|w| format!("{} km/h", w.wind)), "Vento"), (ic::CLOUD_RAIN, w.map(|w| format!("{}%", w.rain_max)), "Chuva hoje")];
         let mut cyc = cy + 30.0 + 11.0;
@@ -3356,7 +3366,7 @@ impl KonApp {
             let rr = Rect::from_min_size(pos2(x, cyc - 11.0), vec2(cw, 22.0));
             ui.interact(rr, ui.id().with(("chip", tip)), Sense::hover()).on_hover_text(tip);
             p.rect_filled(rr, CornerRadius::same(11), white(18));
-            p.text(pos2(rr.left() + 8.0 + 5.5, rr.center().y), Align2::CENTER_CENTER, i, icon_font(11.0), white(130));
+            p.text(pos2(rr.left() + 8.0 + 5.5, rr.center().y), Align2::CENTER_CENTER, i, icon_font(11.0), white(165));
             p.text(pos2(rr.left() + 8.0 + 15.0, rr.center().y), Align2::LEFT_CENTER, v, FontId::proportional(10.5), white(191));
             x += cw + 4.0;
         }
@@ -3387,16 +3397,16 @@ impl KonApp {
         p.circle_filled(sp, 7.0, fade(if day { Color32::from_rgba_unmultiplied(251, 191, 36, 60) } else { Color32::from_rgba_unmultiplied(165, 180, 252, 60) }, alpha));
         p.circle_filled(sp, 5.0, fade(if day { Color32::from_rgb(255, 247, 214) } else { Color32::from_rgb(224, 231, 255) }, alpha));
         let hm = |iso: Option<&str>| iso.and_then(|i| i.get(11..16)).unwrap_or("--:--").to_string();
-        p.text(pos2(sx(18.0), sy(80.0)), Align2::CENTER_CENTER, hm(w.map(|w| w.sunrise.as_str())), FontId::proportional(9.5), white(130));
-        p.text(pos2(sx(302.0), sy(80.0)), Align2::CENTER_CENTER, hm(w.map(|w| w.sunset.as_str())), FontId::proportional(9.5), white(130));
-        if day { let left = (set - nowm).max(0.0) as i32; p.text(pos2(sx(160.0), sy(80.0)), Align2::CENTER_CENTER, format!("{}h{:02} de sol", left / 60, left % 60), FontId::proportional(9.5), white(140)); }
+        p.text(pos2(sx(18.0), sy(80.0)), Align2::CENTER_CENTER, hm(w.map(|w| w.sunrise.as_str())), FontId::proportional(9.5), white(165));
+        p.text(pos2(sx(302.0), sy(80.0)), Align2::CENTER_CENTER, hm(w.map(|w| w.sunset.as_str())), FontId::proportional(9.5), white(165));
+        if day { let left = (set - nowm).max(0.0) as i32; p.text(pos2(sx(160.0), sy(80.0)), Align2::CENTER_CENTER, format!("{}h{:02} de sol", left / 60, left % 60), FontId::proportional(9.5), white(172)); }
         // próximas 6 horas
         let gy = svg.bottom() + 6.0;
         let cw = right.width() / 6.0;
         for i in 0..6 {
             let cx = right.left() + cw * (i as f32 + 0.5);
             let h = w.and_then(|w| w.hours.get(i));
-            p.text(pos2(cx, gy + 6.0), Align2::CENTER_CENTER, h.map_or("--".into(), |h| format!("{}h", h.hour)), FontId::proportional(10.0), white(130));
+            p.text(pos2(cx, gy + 6.0), Align2::CENTER_CENTER, h.map_or("--".into(), |h| format!("{}h", h.hour)), FontId::proportional(10.0), white(165));
             let hi = h.map_or(ic::CLOUD, |h| weather::wmo(h.code, h.is_day).1);
             p.text(pos2(cx, gy + 21.0), Align2::CENTER_CENTER, hi, icon_font(14.0), if h.map_or(false, |h| h.rain >= 50) { fade(Color32::from_rgb(125, 211, 252), alpha) } else { white(179) });
             p.text(pos2(cx, gy + 37.0), Align2::CENTER_CENTER, h.map_or("--".into(), |h| format!("{}°", h.temp)), bold(12.0), white(255));
@@ -3426,7 +3436,7 @@ impl KonApp {
         let rc = pos2(left.left() + text_w(ui, &frac, 30.0) + 8.0 + 13.0, left.top() + 41.0);
         p.circle_stroke(rc, 11.4, Stroke::new(3.2_f32, fade(Color32::from_rgba_unmultiplied(34, 197, 94, 51), alpha)));
         if n > 0 && d > 0 { arc(&p, rc, 11.4, d as f32 / n as f32, Stroke::new(3.2_f32, fade(green, alpha))); }
-        p.text(pos2(left.left(), left.top() + 66.0), Align2::LEFT_CENTER, format!("{}, {} {}", DT[now.weekday().num_days_from_sunday() as usize], now.day(), MT[now.month0() as usize]), FontId::proportional(12.0), white(130));
+        p.text(pos2(left.left(), left.top() + 66.0), Align2::LEFT_CENTER, format!("{}, {} {}", DT[now.weekday().num_days_from_sunday() as usize], now.day(), MT[now.month0() as usize]), FontId::proportional(12.0), white(165));
         let b2 = Rect::from_min_size(pos2(left.left(), left.bottom() - 28.0), vec2(left.width(), 28.0));
         let b1 = Rect::from_min_size(pos2(left.left(), b2.top() - 6.0 - 28.0), vec2(left.width(), 28.0));
         let r1 = ui.interact(b1, ui.id().with("addtask"), Sense::click());
@@ -3445,7 +3455,7 @@ impl KonApp {
         p.text(pos2(b2.center().x - tw2 / 2.0 + 2.0, b2.center().y), Align2::LEFT_CENTER, lbl, FontId::proportional(11.5), ec);
         if r2.clicked() { self.editing = !self.editing; }
         // lista do meio
-        p.text(pos2(mid.center().x, mid.top() + 8.0), Align2::CENTER_CENTER, format!("{} {} {} {:02}:{:02}", DT[now.weekday().num_days_from_sunday() as usize], now.day(), MT[now.month0() as usize], now.hour(), now.minute()), FontId::proportional(11.5), white(179));
+        p.text(pos2(mid.center().x, mid.top() + 8.0), Align2::CENTER_CENTER, format!("{}, {} {} · {:02}:{:02}", DT[now.weekday().num_days_from_sunday() as usize], now.day(), MT[now.month0() as usize], now.hour(), now.minute()), FontId::proportional(11.5), white(179));
         let list = Rect::from_min_max(pos2(mid.left(), mid.top() + 22.0), pos2(mid.right() - 4.0, mid.bottom()));
         let pc = p.with_clip_rect(list);
         let row_h = 28.0; let rgap = 4.0;
@@ -3477,12 +3487,12 @@ impl KonApp {
             let dd = chrono::Local.timestamp_millis_opt(rm.at).single();
             let tm = dd.map_or(String::new(), |d| if d.date_naive() == now.date_naive() { d.format("%H:%M").to_string() } else { format!("{} {}", reminders::day_label(d, now), d.format("%H:%M")) });
             let right = if self.editing { rr.right() - 30.0 } else { rr.right() - 12.0 };
-            pc.text(pos2(right, rr.center().y), Align2::RIGHT_CENTER, &tm, FontId::proportional(11.0), white(128));
+            pc.text(pos2(right, rr.center().y), Align2::RIGHT_CENTER, &tm, FontId::proportional(11.0), white(165));
             pc.text(pos2(rr.left() + 34.0, rr.center().y), Align2::LEFT_CENTER, ellipsize_w(ui, &rm.text, 12.5, right - text_w(ui, &tm, 11.0) - 8.0 - rr.left() - 34.0), FontId::proportional(12.5), white(230));
             if self.editing {
                 let del = Rect::from_center_size(pos2(rr.right() - 16.0, rr.center().y), vec2(22.0, 22.0));
                 let rd = ui.interact(del.intersect(list), ui.id().with(("remdel", rm.id)), Sense::click());
-                pc.text(del.center(), Align2::CENTER_CENTER, ic::TRASH_2, icon_font(12.0), if rd.hovered() { fade(Color32::from_rgb(248, 113, 113), alpha) } else { white(122) });
+                pc.text(del.center(), Align2::CENTER_CENTER, ic::TRASH_2, icon_font(12.0), if rd.hovered() { fade(Color32::from_rgb(248, 113, 113), alpha) } else { white(158) });
                 if rd.clicked() { rem_del = Some(rm.id); }
             }
             y += row_h + rgap;
@@ -3491,7 +3501,7 @@ impl KonApp {
         // eventos de hoje da agenda (quando conectada)
         if !self.settings.ics_url.is_empty() {
             let evs: Vec<calendar::Event> = self.cal.lock().unwrap().events.iter().filter(|e| chrono::Local.timestamp_millis_opt(e.start).single().map_or(false, |d| d.date_naive() == now.date_naive())).cloned().collect();
-            if evs.is_empty() { pc.text(pos2(list.left() + 4.0, y + 8.0), Align2::LEFT_CENTER, "Nenhum evento hoje na agenda", FontId::proportional(11.0), white(122)); y += 20.0; }
+            if evs.is_empty() { pc.text(pos2(list.left() + 4.0, y + 8.0), Align2::LEFT_CENTER, "Nenhum evento hoje na agenda", FontId::proportional(11.0), white(158)); y += 20.0; }
             for ev in evs {
                 let rr = Rect::from_min_size(pos2(list.left(), y), vec2(list.width(), row_h));
                 y += row_h + rgap;
@@ -3505,7 +3515,7 @@ impl KonApp {
                 pc.rect_filled(sq, CornerRadius::same(3), fade(Color32::from_rgb(168, 85, 247), alpha * a2));
                 let tm = if ev.all_day { "dia todo".to_string() } else { chrono::Local.timestamp_millis_opt(ev.start).single().map_or(String::new(), |d| d.format("%H:%M").to_string()) };
                 let mut right = rr.right() - 12.0;
-                pc.text(pos2(right, rr.center().y), Align2::RIGHT_CENTER, &tm, FontId::proportional(11.0), fade(Color32::from_white_alpha(128), alpha * a2));
+                pc.text(pos2(right, rr.center().y), Align2::RIGHT_CENTER, &tm, FontId::proportional(11.0), fade(Color32::from_white_alpha(165), alpha * a2));
                 right -= text_w(ui, &tm, 11.0) + 8.0;
                 if ev.link.is_some() { pc.text(pos2(right, rr.center().y), Align2::RIGHT_CENTER, ic::VIDEO, icon_font(11.0), fade(Color32::from_rgba_unmultiplied(216, 180, 254, 204), alpha * a2)); right -= 18.0; }
                 pc.text(pos2(rr.left() + 34.0, rr.center().y), Align2::LEFT_CENTER, ellipsize_w(ui, &ev.title, 12.5, right - rr.left() - 34.0), FontId::proportional(12.5), fade(Color32::from_white_alpha(230), alpha * a2));
@@ -3524,22 +3534,22 @@ impl KonApp {
             let c = pos2(rr.left() + 12.0 + 7.0, rr.center().y);
             if t.done { pc.circle_filled(c, 7.0, fade(green, alpha)); pc.text(c, Align2::CENTER_CENTER, ic::CHECK, icon_font(9.0), fade(Color32::BLACK, alpha)); }
             else { pc.circle_stroke(c, 6.25, Stroke::new(1.5_f32, fade(Color32::from_rgb(59, 130, 246), alpha))); }
-            let tc = if t.done { white(122) } else { white(230) };
+            let tc = if t.done { white(158) } else { white(230) };
             let txt = ellipsize_w(ui, &t.text, 12.5, rr.right() - (if self.editing { 34.0 } else { 12.0 }) - rr.left() - 34.0);
             let g = pc.layout_no_wrap(txt, FontId::proportional(12.5), tc);
             let tw = g.size().x;
             pc.galley(pos2(rr.left() + 34.0, rr.center().y - g.size().y / 2.0), g, Color32::WHITE);
-            if t.done { pc.line_segment([pos2(rr.left() + 34.0, rr.center().y), pos2(rr.left() + 34.0 + tw, rr.center().y)], Stroke::new(1.0_f32, white(122))); }
+            if t.done { pc.line_segment([pos2(rr.left() + 34.0, rr.center().y), pos2(rr.left() + 34.0 + tw, rr.center().y)], Stroke::new(1.0_f32, white(158))); }
             if self.editing {
                 let del = Rect::from_center_size(pos2(rr.right() - 16.0, rr.center().y), vec2(22.0, 22.0));
                 let rd = ui.interact(del.intersect(list), ui.id().with(("del", t.id)), Sense::click());
-                pc.text(del.center(), Align2::CENTER_CENTER, ic::TRASH_2, icon_font(12.0), if rd.hovered() { fade(Color32::from_rgb(248, 113, 113), alpha) } else { white(122) });
+                pc.text(del.center(), Align2::CENTER_CENTER, ic::TRASH_2, icon_font(12.0), if rd.hovered() { fade(Color32::from_rgb(248, 113, 113), alpha) } else { white(158) });
                 if rd.clicked() { remove_id = Some(t.id); }
             } else if resp.clicked() { toggle_id = Some(t.id); }
         }
         if self.tasks.list.is_empty() && self.adding.is_none() && rem_items.is_empty() && self.settings.ics_url.is_empty() {
             p.text(pos2(list.center().x, list.center().y - 8.0), Align2::CENTER_CENTER, "Nada por aqui", FontId::proportional(13.0), white(178));
-            p.text(pos2(list.center().x, list.center().y + 10.0), Align2::CENTER_CENTER, "Clique em Nova tarefa para começar", FontId::proportional(11.0), white(122));
+            p.text(pos2(list.center().x, list.center().y + 10.0), Align2::CENTER_CENTER, "Clique em Nova tarefa para começar", FontId::proportional(11.0), white(158));
         }
         let tot = y + self.todo_scroll - list.top() - rgap;
         scroll_wheel(ui, list, &mut self.todo_scroll, tot, list.height());
@@ -3561,7 +3571,7 @@ impl KonApp {
             for i in 0..7 {
                 let day = start + chrono::Duration::days(i);
                 let cx = cal.left() + cw * (i as f32 + 0.5);
-                p.text(pos2(cx, cal.top() + 36.0), Align2::CENTER_CENTER, WK[i as usize], bold(9.5), white(122));
+                p.text(pos2(cx, cal.top() + 36.0), Align2::CENTER_CENTER, WK[i as usize], bold(9.5), white(158));
                 let is_t = day == today;
                 let dc = pos2(cx, cal.top() + 57.0);
                 if is_t {
@@ -3569,7 +3579,7 @@ impl KonApp {
                     p.circle_filled(dc, 12.0, fade(Color32::from_rgb(16, 185, 129), alpha));
                 }
                 p.text(dc, Align2::CENTER_CENTER, day.day().to_string(), if is_t { bold(11.5) } else { FontId::proportional(11.5) }, if is_t { fade(Color32::BLACK, alpha) } else { white(191) });
-                if has_day(day) { p.circle_filled(pos2(cx, cal.top() + 75.0), 2.0, if is_t { fade(Color32::from_rgb(52, 211, 153), alpha) } else { white(122) }); }
+                if has_day(day) { p.circle_filled(pos2(cx, cal.top() + 75.0), 2.0, if is_t { fade(Color32::from_rgb(52, 211, 153), alpha) } else { white(158) }); }
             }
             // linha do dia: agora (verde) e os lembretes de hoje (roxo)
             let tl = Rect::from_min_max(pos2(cal.left(), cal.bottom() - 4.0 - 16.0 - 8.0), pos2(cal.right(), cal.bottom() - 4.0 - 16.0));
@@ -3588,7 +3598,7 @@ impl KonApp {
             for (i, l) in ["00", "06", "12", "18", "24"].iter().enumerate() {
                 let x = tl.left() + tl.width() * i as f32 / 4.0;
                 let al = if i == 0 { Align2::LEFT_CENTER } else if i == 4 { Align2::RIGHT_CENTER } else { Align2::CENTER_CENTER };
-                p.text(pos2(x, tl.bottom() + 11.0), al, *l, FontId::monospace(9.0), white(122));
+                p.text(pos2(x, tl.bottom() + 11.0), al, *l, FontId::monospace(9.0), white(158));
             }
         } else {
             let first = today.with_day(1).unwrap_or(today);
@@ -3596,7 +3606,7 @@ impl KonApp {
             let dim = { let nm = if first.month() == 12 { chrono::NaiveDate::from_ymd_opt(first.year() + 1, 1, 1) } else { chrono::NaiveDate::from_ymd_opt(first.year(), first.month() + 1, 1) }; nm.map_or(30, |x| (x - first).num_days() as usize) };
             let cw = cal.width() / 7.0;
             let top = cal.top() + 24.0;
-            for (i, wd) in WK.iter().enumerate() { p.text(pos2(cal.left() + cw * (i as f32 + 0.5), top + 6.0), Align2::CENTER_CENTER, *wd, bold(8.5), white(122)); }
+            for (i, wd) in WK.iter().enumerate() { p.text(pos2(cal.left() + cw * (i as f32 + 0.5), top + 6.0), Align2::CENTER_CENTER, *wd, bold(8.5), white(158)); }
             for dnum in 0..dim {
                 let k = off + dnum;
                 let (col, row) = (k % 7, k / 7);
@@ -3605,65 +3615,64 @@ impl KonApp {
                 let is_t = day == today;
                 if is_t { p.circle_filled(c, 8.5, fade(Color32::from_rgb(16, 185, 129), alpha)); }
                 p.text(c, Align2::CENTER_CENTER, (dnum + 1).to_string(), if is_t { bold(9.5) } else { FontId::proportional(9.5) }, if is_t { fade(Color32::BLACK, alpha) } else { white(179) });
-                if has_day(day) && !is_t { p.circle_filled(pos2(c.x, c.y + 8.0), 1.5, white(122)); }
+                if has_day(day) && !is_t { p.circle_filled(pos2(c.x, c.y + 8.0), 1.5, white(158)); }
             }
         }
     }
 
     fn page_home(&mut self, ui: &mut egui::Ui, body: Rect, m: &MediaState, alpha: f32) {
         use chrono::Timelike;
-        // mascote | música | Claude e Foco
-        let gap = 10.0;
-        let total = body.width() - 2.0 * gap;
-        let (w1, w2) = (total * 0.34, total * 0.40);
-        let c1 = Rect::from_min_size(body.min, vec2(w1, body.height()));
-        let c2 = Rect::from_min_size(pos2(c1.right() + gap, body.top()), vec2(w2, body.height()));
-        let c3 = Rect::from_min_max(pos2(c2.right() + gap, body.top()), body.max);
+        // relógio | mascote | o que está acontecendo — tudo solto na ilha, sem caixas em volta
         let p = ui.painter().clone();
-        let white = |a2: u8| fade(Color32::from_white_alpha(a2), alpha);
-        // mascote: a cor de destaque ilumina por trás
-        let r1 = ui.interact(c1, ui.id().with("homehero"), Sense::click());
-        radial_card(&p, c1, Color32::from_rgb(24, 24, 32), alpha, r1.hovered());
-        let acc = ACCENTS.iter().find(|a| a.0 == self.settings.accent).map_or(ACCENTS[0].2, |a| a.2);
-        let hc = pos2(c1.center().x, c1.top() + 74.0);
-        let ac = hexc(acc[2]);
-        soft_glow(&p.with_clip_rect(c1.shrink(1.0)), hc + vec2(0.0, 6.0), 62.0, 46.0, fade(Color32::from_rgba_unmultiplied(ac.r(), ac.g(), ac.b(), 60), alpha));
-        if r1.clicked() { self.poke(); }
+        let now = chrono::Local::now();
+        let cy = body.center().y;
+        let ink = |c: Color32| fade(c, alpha);
+        let lx = body.left() + 6.0;
+        let clock = format!("{:02}:{:02}", now.hour(), now.minute());
+        p.text(pos2(lx - 3.0, cy - 30.0), Align2::LEFT_CENTER, &clock, display(58.0), ink(theme::INK));
+        let (hi, sub) = self.greeting(now.hour());
+        p.text(pos2(lx, cy + 22.0), Align2::LEFT_CENTER, hi, bold(14.5), ink(theme::INK));
+        let hint = ui.interact(Rect::from_min_size(pos2(lx, cy + 32.0), vec2(200.0, 20.0)), ui.id().with("homesub"), Sense::click());
+        p.text(pos2(lx, cy + 42.0), Align2::LEFT_CENTER, ellipsize_w(ui, &sub, 12.0, 200.0), FontId::proportional(12.0), ink(if hint.hovered() { theme::INK } else { theme::INK2 }));
+        if hint.clicked() { self.set_page(Page::Todo); }
+        // mascote
+        let hc = pos2(body.center().x, cy + 8.0);
+        let hr = Rect::from_center_size(hc, vec2(140.0, 130.0));
+        let rh = ui.interact(hr, ui.id().with("homehero"), Sense::click());
+        if rh.clicked() { self.poke(); }
         self.look_at(ui, hc);
-        self.hero(ui, &p, hc, 2.75, alpha);
-        let (hi, sub) = self.greeting(chrono::Local::now().hour());
-        p.text(pos2(c1.center().x, c1.bottom() - 35.0), Align2::CENTER_CENTER, hi, bold(15.0), white(255));
-        p.text(pos2(c1.center().x, c1.bottom() - 17.0), Align2::CENTER_CENTER, ellipsize_w(ui, &sub, 11.5, c1.width() - 20.0), FontId::proportional(11.5), white(150));
-        // música: capa inteira, escurecido de baixo para cima
-        let rm = ui.interact(c2, ui.id().with("homemusic"), Sense::click());
-        self.cover(ui, c2, 16, alpha, 40.0);
-        gradient_stops(&p, c2, 16.0, &[(0.0, Color32::from_black_alpha(217)), (0.5, Color32::from_black_alpha(51)), (1.0, Color32::from_black_alpha(0))], alpha);
-        p.rect_stroke(c2, CornerRadius::same(16), Stroke::new(1.0_f32, white(if rm.hovered() { 51 } else { 25 })), egui::StrokeKind::Inside);
-        let bc = pos2(c2.right() - 12.0 - 18.0, c2.bottom() - 12.0 - 18.0);
+        self.hero(ui, &p, hc, 4.7, alpha);
+        // música
+        let x = body.right() - 204.0; let right = body.right() - 6.0;
+        let ym = cy - 44.0;
+        let art = Rect::from_min_size(pos2(x, ym - 19.0), vec2(38.0, 38.0));
+        let rm = ui.interact(Rect::from_min_max(pos2(x, ym - 20.0), pos2(right - 42.0, ym + 20.0)), ui.id().with("homemusic"), Sense::click());
+        self.cover(ui, art, 9, alpha, 15.0);
+        let tw = right - 42.0 - art.right() - 10.0;
         let title = if m.active { m.title.clone() } else { "Nada tocando".into() };
-        p.text(pos2(c2.left() + 12.0, c2.bottom() - 12.0 - 17.0), Align2::LEFT_BOTTOM, ellipsize_w(ui, &title, 16.0, bc.x - 18.0 - 8.0 - c2.left() - 12.0), bold(16.0), white(255));
-        p.text(pos2(c2.left() + 12.0, c2.bottom() - 12.0), Align2::LEFT_BOTTOM, ellipsize_w(ui, if m.active { &m.artist } else { "Dê play em qualquer app" }, 12.0, bc.x - 26.0 - c2.left() - 12.0), FontId::proportional(12.0), white(165));
-        let pb = play_button(ui, &p, bc, 18.0, m.playing, true, 15.0, alpha);
-        if pb.clicked() { self.media.send(MediaCmd::Toggle); } else if rm.clicked() { self.set_page(Page::Music); }
-        // Claude e Foco, um em cima do outro
-        let hh = (c3.height() - gap) / 2.0;
-        let k1 = Rect::from_min_size(c3.min, vec2(c3.width(), hh));
-        let k2 = Rect::from_min_size(pos2(c3.left(), k1.bottom() + gap), vec2(c3.width(), hh));
-        let rc = ui.interact(k1, ui.id().with("homeclaude"), Sense::click());
-        radial_card(&p, k1, Color32::from_rgb(52, 22, 4), alpha, rc.hovered());
-        spaced(ui, &p, pos2(k1.left() + 12.0, k1.top() + 17.0), "CLAUDE", 10.0, 1.2, fade(Color32::from_rgba_unmultiplied(253, 230, 138, 200), alpha));
+        p.text(pos2(art.right() + 10.0, ym - 8.0), Align2::LEFT_CENTER, ellipsize_w(ui, &title, 13.5, tw), bold(13.5), ink(theme::INK));
+        p.text(pos2(art.right() + 10.0, ym + 9.0), Align2::LEFT_CENTER, ellipsize_w(ui, if m.active { &m.artist } else { "Dê play em um app" }, 11.5, tw), FontId::proportional(11.5), ink(if rm.hovered() { theme::INK } else { theme::INK2 }));
+        if play_button(ui, &p, pos2(right - 16.0, ym), 16.0, m.playing, true, 13.0, alpha).clicked() { self.media.send(MediaCmd::Toggle); } else if rm.clicked() { self.set_page(Page::Music); }
+        let bar = Rect::from_min_size(pos2(x, ym + 28.0), vec2(right - x, 4.0));
+        p.rect_filled(bar, CornerRadius::same(2), ink(Color32::from_white_alpha(52)));
+        let f = if m.active && m.duration > 0.0 { (m.live_position() / m.duration).clamp(0.0, 1.0) as f32 } else { 0.0 };
+        if f > 0.0 { p.rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * f, 4.0)), CornerRadius::same(2), ink(theme::INK)); }
+        if m.playing { ui.ctx().request_repaint_after(Duration::from_millis(250)); }
+        // Foco e Claude: uma linha cada
         let l = self.claude.lock().unwrap().live.clone();
-        p.text(pos2(k1.left() + 12.0, k1.bottom() - 27.0), Align2::LEFT_BOTTOM, mmss(claude_elapsed(&l)), FontId::monospace(22.0), white(255));
-        p.text(pos2(k1.left() + 12.0, k1.bottom() - 10.0), Align2::LEFT_BOTTOM, self.claude_label(&l), FontId::proportional(11.5), white(150));
-        if rc.clicked() { self.set_page(Page::Claude); }
-        let rf = ui.interact(k2, ui.id().with("homefocus"), Sense::click());
-        radial_card(&p, k2, Color32::from_rgb(42, 10, 62), alpha, rf.hovered());
-        spaced(ui, &p, pos2(k2.left() + 12.0, k2.top() + 17.0), "FOCO", 10.0, 1.2, fade(Color32::from_rgba_unmultiplied(233, 213, 255, 200), alpha));
-        p.text(pos2(k2.left() + 12.0, k2.bottom() - 27.0), Align2::LEFT_BOTTOM, mmss(self.focus.left), FontId::monospace(22.0), white(255));
-        let st = if self.focus.running_until.is_some() { "Rodando" } else if self.focus.left <= 0.0 { "Concluído" } else if (self.focus.left - self.focus.total as f32).abs() < 0.5 { "Pronto" } else { "Pausado" };
-        p.text(pos2(k2.left() + 12.0, k2.bottom() - 10.0), Align2::LEFT_BOTTOM, st, FontId::proportional(11.5), white(150));
-        let fb = play_button(ui, &p, pos2(k2.right() - 12.0 - 15.0, k2.bottom() - 12.0 - 15.0), 15.0, self.focus.running_until.is_some(), false, 12.0, alpha);
-        if fb.clicked() { self.focus_toggle(); } else if rf.clicked() { self.set_page(Page::Focus); }
+        let running = self.focus.running_until.is_some();
+        let fst = if running { "Rodando" } else if self.focus.left <= 0.0 { "Concluído" } else if (self.focus.left - self.focus.total as f32).abs() < 0.5 { "Foco" } else { "Pausado" };
+        let busy = l.status == CStatus::Working || !l.note.is_empty();
+        let ctext = if busy { format!("{} · {}", self.claude_label(&l), mmss(claude_elapsed(&l))) } else if l.status == CStatus::Done { "Claude terminou".into() } else { "Claude parado".into() };
+        for (k, (y, icon, label, col)) in [(cy + 12.0, ic::TIMER, format!("{fst} · {}", mmss(self.focus.left)), if running { Color32::from_rgb(192, 132, 252) } else { theme::INK2 }), (cy + 44.0, ic::ASTERISK, ctext, if busy { Color32::from_rgb(251, 146, 60) } else { theme::INK2 })].into_iter().enumerate() {
+            let rr = Rect::from_min_max(pos2(x - 8.0, y - 14.0), pos2(right + 4.0 - if k == 0 { 34.0 } else { 0.0 }, y + 14.0));
+            let rs = ui.interact(rr, ui.id().with(("homerow", k)), Sense::click());
+            if rs.hovered() { p.rect_filled(rr, CornerRadius::same(10), ink(Color32::from_white_alpha(18))); }
+            p.text(pos2(x + 7.0, y), Align2::CENTER_CENTER, icon, icon_font(14.0), ink(col));
+            p.text(pos2(x + 24.0, y), Align2::LEFT_CENTER, ellipsize_w(ui, &label, 12.5, rr.right() - x - 30.0), bold(12.5), ink(theme::INK));
+            if rs.clicked() { self.set_page(if k == 0 { Page::Focus } else { Page::Claude }); }
+        }
+        if play_button(ui, &p, pos2(right - 13.0, cy + 12.0), 13.0, running, false, 10.5, alpha).clicked() { self.focus_toggle(); }
     }
     /// O que o mascote diz: a próxima coisa que importa para você.
     fn greeting(&self, h: u32) -> (String, String) {
@@ -3694,7 +3703,7 @@ impl KonApp {
         let side = if lyr_on { 104.0 } else { 132.0 } * if m.playing { 1.0 } else { 0.9 };
         let ac = pos2(body.left() + 4.0 + if lyr_on { 52.0 } else { 66.0 }, body.center().y);
         let art = Rect::from_center_size(ac, vec2(side, side));
-        p.add(egui::epaint::Shadow { offset: [0, 12], blur: 30, spread: 0, color: fade(Color32::from_rgba_unmultiplied(214, 58, 134, 89), alpha) }.as_shape(art, CornerRadius::same(16)));
+        p.add(egui::epaint::Shadow { offset: [0, 12], blur: 30, spread: 0, color: fade(Color32::from_rgba_unmultiplied(214, 58, 134, 89), alpha) }.as_shape(art, CornerRadius::same(theme::R_CARD)));
         self.cover(ui, art, 16, alpha, side / 3.0);
         let x0 = body.left() + 4.0 + if lyr_on { 104.0 } else { 132.0 } + 20.0;
         let title = if m.active { m.title.clone() } else { "Nada tocando".into() };
@@ -3706,8 +3715,8 @@ impl KonApp {
             p.rect_filled(track, CornerRadius::same(2), white(51));
             let f = if m.duration > 0.0 { (pos / m.duration).clamp(0.0, 1.0) as f32 } else { 0.0 };
             p.rect_filled(Rect::from_min_size(track.min, vec2(w * f, 4.0)), CornerRadius::same(2), white(255));
-            p.text(pos2(x, y + 4.0 + 4.0 + 7.0), Align2::LEFT_CENTER, mmss(pos as f32), FontId::monospace(10.5), white(130));
-            p.text(pos2(x + w, y + 15.0), Align2::RIGHT_CENTER, format!("-{}", mmss((m.duration - pos).max(0.0) as f32)), FontId::monospace(10.5), white(130));
+            p.text(pos2(x, y + 4.0 + 4.0 + 7.0), Align2::LEFT_CENTER, mmss(pos as f32), FontId::monospace(10.5), white(165));
+            p.text(pos2(x + w, y + 15.0), Align2::RIGHT_CENTER, format!("-{}", mmss((m.duration - pos).max(0.0) as f32)), FontId::monospace(10.5), white(165));
             if hit.clicked() && m.duration > 0.0 { if let Some(pp) = hit.interact_pointer_pos() { me.media.send(MediaCmd::Seek(((pp.x - x) / w).clamp(0.0, 1.0) as f64 * m.duration)); } }
         };
         // botão da letra
@@ -3734,7 +3743,7 @@ impl KonApp {
             let w = body.right() - 4.0 - x0;
             let cy = body.center().y;
             p.text(pos2(x0, cy - 52.0), Align2::LEFT_CENTER, ellipsize_w(ui, &title, 19.0, w), bold(19.0), white(255));
-            p.text(pos2(x0, cy - 32.0), Align2::LEFT_CENTER, ellipsize_w(ui, if m.active { &m.artist } else { "" }, 12.5, w), FontId::proportional(12.5), white(140));
+            p.text(pos2(x0, cy - 32.0), Align2::LEFT_CENTER, ellipsize_w(ui, if m.active { &m.artist } else { "" }, 12.5, w), FontId::proportional(12.5), white(172));
             progress(ui, x0, w, cy - 8.0, self);
             let ry = cy + 34.0;
             if lyr_btn(ui, pos2(x0 + 14.0 - 4.0, ry)) { toggle_lyrics = true; }
@@ -3755,7 +3764,7 @@ impl KonApp {
             let cw = 176.0;
             let cy = body.center().y;
             p.text(pos2(x0, cy - 42.0), Align2::LEFT_CENTER, ellipsize_w(ui, &title, 14.0, cw), bold(14.0), white(255));
-            p.text(pos2(x0, cy - 25.0), Align2::LEFT_CENTER, ellipsize_w(ui, if m.active { &m.artist } else { "" }, 11.5, cw), FontId::proportional(11.5), white(140));
+            p.text(pos2(x0, cy - 25.0), Align2::LEFT_CENTER, ellipsize_w(ui, if m.active { &m.artist } else { "" }, 11.5, cw), FontId::proportional(11.5), white(172));
             progress(ui, x0, cw, cy - 6.0, self);
             let ry = cy + 30.0;
             if lyr_btn(ui, pos2(x0 + 14.0 - 4.0, ry)) { toggle_lyrics = true; }
@@ -3800,7 +3809,7 @@ impl KonApp {
         let running = self.focus.running_until.is_some();
         p.text(pos2(inner.left(), inner.top() + 18.0), Align2::LEFT_CENTER, mmss(self.focus.left), FontId::monospace(36.0), white(255));
         let done_at = chrono::Local::now() + chrono::Duration::seconds(self.focus.left.round() as i64);
-        p.text(pos2(inner.left(), inner.top() + 52.0), Align2::LEFT_CENTER, format!("Termina às {}", done_at.format("%H:%M")), FontId::proportional(12.0), white(130));
+        p.text(pos2(inner.left(), inner.top() + 52.0), Align2::LEFT_CENTER, format!("Termina às {}", done_at.format("%H:%M")), FontId::proportional(12.0), white(165));
         // sessões dos últimos 7 dias (barrinhas + total)
         use chrono::TimeZone;
         let today0 = chrono::Local::now().date_naive().and_hms_opt(0, 0, 0).and_then(|d| chrono::Local.from_local_datetime(&d).earliest()).map_or(0, |d| d.timestamp_millis());
@@ -3817,14 +3826,14 @@ impl KonApp {
             p.rect_filled(r, CornerRadius::same(2), fade(col, alpha * if *m > 0 { 1.0 } else { 0.4 }));
         }
         let n = week.len();
-        p.text(pos2(inner.left() + 7.0 * 8.0 + 5.0, by + 3.0), Align2::LEFT_CENTER, format!("{n} {} na semana · {}h{:02}", if n == 1 { "sessão" } else { "sessões" }, mins / 60, mins % 60), FontId::proportional(11.0), white(128));
+        p.text(pos2(inner.left() + 7.0 * 8.0 + 5.0, by + 3.0), Align2::LEFT_CENTER, format!("{n} {} na semana · {}h{:02}", if n == 1 { "sessão" } else { "sessões" }, mins / 60, mins % 60), FontId::proportional(11.0), white(165));
         // botões
         let mut rx = inner.right();
         let by2 = inner.top() + 16.0;
         let pw = 72f32.max(text_w(ui, "Começar", 12.5) + 32.0);
         let pr = Rect::from_min_size(pos2(rx - pw, by2 - 16.0), vec2(pw, 32.0));
         let prr = ui.interact(pr, ui.id().with("fstart"), Sense::click());
-        p.rect_filled(pr, CornerRadius::same(16), white(if prr.hovered() { 230 } else { 255 }));
+        p.rect_filled(pr, CornerRadius::same(theme::R_CARD), white(if prr.hovered() { 230 } else { 255 }));
         p.text(pr.center(), Align2::CENTER_CENTER, if running { "Pausar" } else { "Começar" }, FontId::proportional(12.5), fade(Color32::BLACK, alpha));
         if prr.clicked() { self.focus_toggle(); }
         rx = pr.left() - 8.0;
@@ -3832,7 +3841,7 @@ impl KonApp {
             let w = text_w(ui, label, 12.5) + 28.0;
             let r = Rect::from_min_size(pos2(rx - w, by2 - 16.0), vec2(w, 32.0));
             let rsp = ui.interact(r, ui.id().with(id), Sense::click());
-            p.rect_filled(r, CornerRadius::same(16), white(if rsp.hovered() { 38 } else { 25 }));
+            p.rect_filled(r, CornerRadius::same(theme::R_CARD), white(if rsp.hovered() { 38 } else { 25 }));
             p.text(r.center(), Align2::CENTER_CENTER, label, FontId::proportional(12.5), white(255));
             if rsp.clicked() {
                 if id == "fstop" { self.focus.running_until = None; self.focus_dnd(false); let t = self.settings.focus_minutes.clamp(1, 60) * 60; self.focus_set(t, t as f32); }
@@ -3863,7 +3872,7 @@ impl KonApp {
             p.line_segment([pos2(x, rr.top()), pos2(x, rr.top() + h)], Stroke::new(1.0_f32, white(a2)));
         }
         for n in [0, 10, 20, 30, 40, 50, 60] {
-            p.text(pos2(rr.left() + rr.width() * n as f32 / 60.0, rr.top() + 25.0 + 6.0), Align2::CENTER_CENTER, n.to_string(), FontId::monospace(10.0), white(122));
+            p.text(pos2(rr.left() + rr.width() * n as f32 / 60.0, rr.top() + 25.0 + 6.0), Align2::CENTER_CENTER, n.to_string(), FontId::monospace(10.0), white(158));
         }
         let hx = rr.left() + rr.width() * pct;
         let hr = Rect::from_center_size(pos2(hx, rr.top() - 5.0 + 15.0), vec2(3.0, 30.0));
@@ -3959,7 +3968,7 @@ fn seg<T: PartialEq + Clone>(ui: &mut egui::Ui, p: &egui::Painter, right: Pos2, 
         let resp = ui.interact(br, ui.id().with((id, i)), Sense::click());
         let on = *val == *v;
         if on { p.rect_filled(br, CornerRadius::same(8), fade(Color32::WHITE, a)); }
-        p.text(br.center(), Align2::CENTER_CENTER, *l, bold(10.0), fade(if on { Color32::BLACK } else if resp.hovered() { Color32::from_white_alpha(217) } else { Color32::from_white_alpha(153) }, a));
+        p.text(br.center(), Align2::CENTER_CENTER, *l, bold(10.0), fade(if on { Color32::BLACK } else if resp.hovered() { Color32::from_white_alpha(217) } else { Color32::from_white_alpha(185) }, a));
         if resp.clicked() && !on { *val = v.clone(); changed = true; }
         x += ws[i];
     }
@@ -3973,11 +3982,11 @@ pub const ACCENTS: [(&str, &str, [u32; 4]); 6] = [
 ];
 fn hexc(h: u32) -> Color32 { Color32::from_rgb((h >> 16) as u8, (h >> 8) as u8, h as u8) }
 
-pub struct IslandLook { pub docked: bool, pub tone: Option<Color32>, pub accent: [u32; 4], pub glow: f32, pub processing: bool, pub t: f32 }
+pub struct IslandLook { pub glass: Option<(egui::TextureId, [f32; 4])>, pub docked: bool, pub tone: Option<Color32>, pub accent: [u32; 4], pub glow: f32, pub processing: bool, pub t: f32 }
 
 /// A ilha: fundo preto, sombra, borda fina, orelhas côncavas de 16 px, brilho do estado e a linha aurora na base.
 fn draw_island(p: &egui::Painter, r: Rect, view: View, look: &IslandLook) {
-    let (top, bot) = if look.docked { (0.0, if matches!(view, View::Panel | View::Sheet) { 24.0 } else { (r.height() / 2.0).min(24.0) }) } else { let f = (r.height() / 2.0).min(26.0); (f, f) };
+    let (top, bot) = if look.docked { (0.0, if matches!(view, View::Panel | View::Sheet) { theme::R_ISLAND } else { (r.height() / 2.0).min(theme::R_ISLAND) }) } else { let f = (r.height() / 2.0).min(26.0); (f, f) };
     let cr = CornerRadius { nw: top as u8, ne: top as u8, sw: bot as u8, se: bot as u8 };
     // sombra suave (aproxima o box-shadow 0 22px 55px do Kon atual). Encostada no topo, a sombra parte só da
     // metade de baixo, com cantos todos arredondados: canto reto no egui vira riscos diagonais e uma faixa escura
@@ -3987,20 +3996,39 @@ fn draw_island(p: &egui::Painter, r: Rect, view: View, look: &IslandLook) {
     for (oy, blur, alpha) in [(3i8, 10u8, 40u8), (9, 24, 30), (16, 44, 22), (24, 72, 14), (30, 104, 8)] {
         p.add(egui::epaint::Shadow { offset: [0, oy], blur, spread: 0, color: Color32::from_black_alpha(alpha) }.as_shape(sr, CornerRadius::same(srad)));
     }
-    p.rect_filled(r, cr, BG);
+    // corpo: Vidro (papel de parede desfocado, na posição certa) ou Preto
+    let path = island_path(r, top, bot);
+    let ear = 16.0f32.min(r.height() * 0.5);
+    let ppx = 0.55 / p.ctx().pixels_per_point();
+    let uv = |q: Pos2| look.glass.map_or(egui::epaint::WHITE_UV, |g| pos2(q.x * g.1[0] + g.1[1], q.y * g.1[2] + g.1[3]));
+    let mut mesh = look.glass.map_or_else(egui::Mesh::default, |g| egui::Mesh::with_texture(g.0));
+    let col = if look.glass.is_some() { Color32::WHITE } else { theme::BLACK };
+    let mut put = |q: Pos2, c: Color32| { mesh.vertices.push(egui::epaint::Vertex { pos: q, uv: uv(q), color: c }); mesh.vertices.len() as u32 - 1 };
+    let mut tris: Vec<[u32; 3]> = vec![];
+    let (inn, out) = mascot::feather(p, &path);
+    let c0 = put(r.center(), col);
+    let n = path.len();
+    let ids: Vec<(u32, u32)> = (0..n).map(|i| (put(inn[i], col), put(out[i], Color32::TRANSPARENT))).collect();
+    for i in 0..n { let (a, b) = (ids[i], ids[(i + 1) % n]); tris.push([c0, a.0, b.0]); tris.push([a.0, a.1, b.0]); tris.push([a.1, b.1, b.0]); }
     if look.docked {
-        let ear = 16.0;
+        // orelhas côncavas que emendam com a borda da tela
         for side in [-1.0f32, 1.0] {
             let corner = if side < 0.0 { r.left_top() } else { r.right_top() };
             let c = pos2(corner.x + side * ear, corner.y + ear);
-            let mut mesh = egui::Mesh::default();
-            mesh.colored_vertex(corner, BG);
-            let n = 14;
-            for i in 0..=n { let t = i as f32 / n as f32 * std::f32::consts::FRAC_PI_2; mesh.colored_vertex(pos2(c.x - side * ear * t.sin(), c.y - ear * t.cos()), BG); }
-            for i in 1..=n as u32 { mesh.add_triangle(0, i, i + 1); }
-            p.add(egui::Shape::mesh(mesh));
+            let k0 = put(pos2(corner.x - side * 1.5, corner.y), col);
+            let mut prev = put(pos2(corner.x - side * 1.5, corner.y + ear), col); let mut prev_o = prev;
+            for i in 0..=18 {
+                let t = i as f32 / 18.0 * std::f32::consts::FRAC_PI_2;
+                let d = vec2(side * t.cos(), t.sin()); // do arco para o centro do círculo, fora da ilha
+                let q = c - d * ear;
+                let (a, b) = (put(q - d * ppx, col), put(q + d * ppx, Color32::TRANSPARENT));
+                tris.push([k0, prev, a]); if i > 0 { tris.push([prev, prev_o, a]); tris.push([prev_o, b, a]); }
+                prev = a; prev_o = b;
+            }
         }
     }
+    for t in tris { mesh.add_triangle(t[0], t[1], t[2]); }
+    p.add(egui::Shape::mesh(mesh));
     let k = look.glow.clamp(0.0, 1.5);
     if let Some(tc) = look.tone {
         let op = (0.4 + 0.6 * k).min(1.0);
@@ -4010,7 +4038,7 @@ fn draw_island(p: &egui::Painter, r: Rect, view: View, look: &IslandLook) {
     }
     let stops: Vec<Color32> = look.accent.iter().map(|h| hexc(*h)).collect();
     let pulse = if look.processing { 0.8 + 0.2 * (look.t * std::f32::consts::TAU / 1.2).sin() } else { 0.55 };
-    let base_op = pulse * k;
+    let base_op = pulse * k * if look.processing { 1.0 } else { 0.75 };
     let clip = p.with_clip_rect(r);
     let gx = |x: f32, from: f32, to: f32| -> Color32 { let t = ((x - from) / (to - from)).clamp(0.0, 1.0) * 3.0; let i = (t.floor() as usize).min(2); lerp_c(stops[i], stops[i + 1], t - i as f32) };
     let (bl, br) = (r.left() + r.width() * 0.1, r.right() - r.width() * 0.1);
@@ -4045,12 +4073,28 @@ fn draw_island(p: &egui::Painter, r: Rect, view: View, look: &IslandLook) {
     }
     for i in 0..n as u32 { mesh.add_triangle(2 * i, 2 * i + 1, 2 * i + 2); mesh.add_triangle(2 * i + 1, 2 * i + 3, 2 * i + 2); }
     clip.add(egui::Shape::mesh(mesh));
-    if look.docked {
-        p.with_clip_rect(Rect::from_min_max(pos2(r.left() - 2.0, r.top() + 0.5), pos2(r.right() + 2.0, r.bottom() + 2.0)))
-            .rect_stroke(r.with_min_y(r.top() - 30.0), CornerRadius { nw: 0, ne: 0, sw: bot as u8, se: bot as u8 }, Stroke::new(1.0_f32, Color32::from_white_alpha(20)), egui::StrokeKind::Inside);
-    } else {
-        p.rect_stroke(r, cr, Stroke::new(1.0_f32, Color32::from_white_alpha(31)), egui::StrokeKind::Inside);
+    // borda que pega a luz: mais forte embaixo (e em cima, quando flutua), quase nada dos lados
+    let (lo, hi) = if look.glass.is_some() { (34.0, 96.0) } else { (20.0, 40.0) };
+    let n = path.len(); // (o trecho de cima usa outro n)
+    let nrm: Vec<Vec2> = (0..n).map(|i| (out[i] - inn[i]).normalized()).collect();
+    let mut m = egui::Mesh::default();
+    for i in 0..n {
+        let a = if look.docked && path[i].y <= r.top() + 0.5 { 0.0 } else { lo + (hi - lo) * nrm[i].y.abs().powi(2) };
+        let c = Color32::from_white_alpha(a as u8);
+        m.colored_vertex(path[i], Color32::TRANSPARENT); m.colored_vertex(path[i] - nrm[i] * 0.75, c); m.colored_vertex(path[i] - nrm[i] * 1.6, Color32::TRANSPARENT);
     }
+    for i in 0..n { let j = (i + 1) % n; if look.docked && path[i].y <= r.top() + 0.5 && path[j].y <= r.top() + 0.5 { continue; } let (a, b) = (3 * i as u32, 3 * j as u32); for q in 0..2 { m.add_triangle(a + q, a + q + 1, b + q); m.add_triangle(a + q + 1, b + q + 1, b + q); } }
+    p.add(egui::Shape::mesh(m));
+}
+
+/// Contorno da ilha com cantos de cima e de baixo independentes (sentido horário a partir do canto de baixo à direita).
+fn island_path(r: Rect, top: f32, bot: f32) -> Vec<Pos2> {
+    let mut v = vec![];
+    for (cx, cy, rad, st) in [(r.right() - bot, r.bottom() - bot, bot, 0.0f32), (r.left() + bot, r.bottom() - bot, bot, 90.0), (r.left() + top, r.top() + top, top, 180.0), (r.right() - top, r.top() + top, top, 270.0)] {
+        if rad < 0.5 { v.push(pos2(cx, cy)); continue; }
+        for i in 0..=14 { let a = (st + i as f32 * 90.0 / 14.0).to_radians(); v.push(pos2(cx + rad * a.cos(), cy + rad * a.sin())); }
+    }
+    v
 }
 
 /// Preenche o retângulo arredondado com uma cor que varia por ponto (anéis concêntricos: fica sempre dentro da forma).
@@ -4122,7 +4166,7 @@ fn seg_h<T: PartialEq + Clone>(ui: &mut egui::Ui, p: &egui::Painter, right: Pos2
         let resp = ui.interact(br, ui.id().with((id, i)), Sense::click());
         let on = *val == *v;
         if on { p.rect_filled(br, CornerRadius::same(((h - 4.0) / 2.0) as u8), fade(Color32::WHITE, a)); }
-        p.text(br.center(), Align2::CENTER_CENTER, *l, FontId::proportional(size), fade(if on { Color32::BLACK } else if resp.hovered() { Color32::from_white_alpha(217) } else { Color32::from_white_alpha(153) }, a));
+        p.text(br.center(), Align2::CENTER_CENTER, *l, FontId::proportional(size), fade(if on { Color32::BLACK } else if resp.hovered() { Color32::from_white_alpha(217) } else { Color32::from_white_alpha(185) }, a));
         if resp.clicked() && !on { *val = v.clone(); changed = true; }
         x += ws[i];
     }
@@ -4142,12 +4186,15 @@ fn slider(ui: &mut egui::Ui, p: &egui::Painter, r: Rect, val: &mut f32, min: f32
     }
     let f = ((*val - min) / (max - min)).clamp(0.0, 1.0);
     p.rect_filled(track, CornerRadius::same(2), fade(Color32::from_white_alpha(38), a));
-    p.rect_filled(Rect::from_min_size(track.min, vec2(track.width() * f, 4.0)), CornerRadius::same(2), fade(Color32::from_white_alpha(140), a));
+    p.rect_filled(Rect::from_min_size(track.min, vec2(track.width() * f, 4.0)), CornerRadius::same(2), fade(Color32::from_white_alpha(172), a));
     let kc = pos2(track.left() + track.width() * f, track.center().y);
     p.circle_filled(kc + vec2(0.0, 1.0), 7.5, fade(Color32::from_black_alpha(60), a));
     p.circle_filled(kc, 7.0, fade(Color32::WHITE, a));
     changed
 }
+static CALM: AtomicBool = AtomicBool::new(false);
+/// Movimento reduzido (o Windows está com os efeitos de animação desligados).
+fn calm() -> bool { CALM.load(Ordering::Relaxed) }
 /// Rolagem com a roda do mouse dentro de `area`.
 fn scroll_wheel(ui: &egui::Ui, area: Rect, sc: &mut f32, total: f32, h: f32) {
     if ui.rect_contains_pointer(area) { *sc -= ui.input(|i| i.smooth_scroll_delta.y); }
@@ -4172,7 +4219,8 @@ fn style_tooltips(ctx: &egui::Context) {
         s.visuals.window_fill = Color32::from_rgb(34, 34, 38);
         s.visuals.window_stroke = Stroke::new(1.0_f32, Color32::from_white_alpha(28));
         s.visuals.menu_corner_radius = CornerRadius::same(8);
-        s.visuals.override_text_color = Some(Color32::from_white_alpha(235));
+        s.visuals.widgets.noninteractive.fg_stroke.color = Color32::from_white_alpha(235); // texto dos balões
+        s.visuals.weak_text_color = Some(Color32::from_white_alpha(110)); // dicas dos campos
         s.visuals.selection.bg_fill = Color32::from_rgb(67, 56, 202);
         s.spacing.menu_margin = egui::Margin::symmetric(9, 6);
         s.interaction.tooltip_delay = 0.35;
@@ -4180,7 +4228,7 @@ fn style_tooltips(ctx: &egui::Context) {
     });
 }
 fn label_w(ui: &egui::Ui, t: &str) -> f32 {
-    let mut job = egui::text::LayoutJob::single_section(t.to_string(), egui::TextFormat { font_id: bold(10.5), extra_letter_spacing: 1.05, ..Default::default() });
+    let mut job = egui::text::LayoutJob::single_section(t.to_string(), egui::TextFormat { font_id: bold(12.0), ..Default::default() });
     job.wrap.max_width = f32::INFINITY;
     ui.fonts_mut(|f| f.layout_job(job)).size().x
 }
@@ -4192,12 +4240,6 @@ fn spaced(ui: &egui::Ui, p: &egui::Painter, left_center: Pos2, t: &str, size: f3
     let w = g.size().x;
     p.galley(pos2(left_center.x, left_center.y - g.size().y / 2.0), g, col);
     w
-}
-/// Cartão com degradê radial a partir do canto de cima à esquerda (from-…-950/60 to-neutral-950) e borda branca 10%.
-fn radial_card(p: &egui::Painter, r: Rect, from: Color32, a: f32, hover: bool) {
-    let to = Color32::from_rgb(10, 10, 10);
-    rr_radial(p, r, CornerRadius::same(16), |pt| { let t = ((((pt.x - r.left()) / r.width()).powi(2) + ((pt.y - r.top()) / r.height()).powi(2)).sqrt() / std::f32::consts::SQRT_2).clamp(0.0, 1.0); fade(lerp_c(from, to, t), a) });
-    p.rect_stroke(r, CornerRadius::same(16), Stroke::new(1.0_f32, fade(Color32::from_white_alpha(if hover { 51 } else { 25 }), a)), egui::StrokeKind::Inside);
 }
 /// Degradê vertical com paradas (de baixo para cima, como bg-gradient-to-t).
 fn gradient_stops(p: &egui::Painter, r: Rect, rad: f32, stops: &[(f32, Color32)], a: f32) {
@@ -4270,6 +4312,7 @@ fn small_pill(ui: &mut egui::Ui, p: &egui::Painter, rx: &mut f32, cy: f32, icon:
 }
 
 fn fade(c: Color32, a: f32) -> Color32 { c.gamma_multiply(a.clamp(0.0, 1.0)) }
+fn display(size: f32) -> FontId { FontId::new(size, FontFamily::Name("display".into())) }
 fn bold(size: f32) -> FontId { FontId::new(size, FontFamily::Name("bold".into())) }
 fn mmss(s: f32) -> String { let s = s.max(0.0).round() as u32; format!("{}:{:02}", s / 60, s % 60) }
 
@@ -4313,6 +4356,11 @@ fn install_fonts(ctx: &egui::Context) {
     let mut b = vec!["kon-bold".to_string()];
     b.extend(f.families.get(&FontFamily::Proportional).cloned().unwrap_or_default());
     f.families.insert(FontFamily::Name("bold".into()), b);
+    // relógio e números grandes: Segoe UI Semilight (do Windows) ou a Inter embutida
+    let mut d = vec![];
+    if let Some(l) = sys(&["segoeuisl.ttf", "segoeuil.ttf"]).map(egui::FontData::from_owned) { f.font_data.insert("kon-display".into(), Arc::new(l)); d.push("kon-display".to_string()); }
+    d.extend(f.families.get(&FontFamily::Proportional).cloned().unwrap_or_default());
+    f.families.insert(FontFamily::Name("display".into()), d);
     ctx.set_fonts(f);
 }
 
