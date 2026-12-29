@@ -33,14 +33,14 @@ jobs:
           $l = @('eicar','KonSetup-2.2.0','Kon-2.2.0','KonSetup-2.1.1')
           if ($env:RUN) { gh run download $env:RUN -R $env:GITHUB_REPOSITORY -n kon-revisao -D C:\site\r; Copy-Item (Get-ChildItem C:\site\r -Recurse KonSetup.exe).FullName C:\site\KonSetup-novo.exe; Copy-Item (Get-ChildItem C:\site\r -Recurse kon.exe).FullName C:\site\Kon-novo.exe; $l += 'KonSetup-novo','Kon-novo' }
           Get-FileHash C:\site\*.exe | Format-Table Hash, Path -AutoSize | Out-String -Width 200
-          Start-Process python -ArgumentList '-m','http.server','80','--directory','C:\site' -WindowStyle Hidden; Start-Sleep 3
-          curl.exe -sI http://baixar.kon-teste.example/KonSetup-2.2.0.exe
+          Start-Process python -ArgumentList '-m','http.server','8099','--directory','C:\site' -WindowStyle Hidden; Start-Sleep 3
+          curl.exe -sI http://baixar.kon-teste.example:8099/KonSetup-2.2.0.exe
           $pf = 'C:\perfil\Default'; New-Item -ItemType Directory -Force $pf | Out-Null
           '{"download":{"default_directory":"C:\\baixados","prompt_for_download":false},"safebrowsing":{"enabled":false}}' | Set-Content "$pf\Preferences"
           $chrome = "$env:ProgramFiles\Google\Chrome\Application\chrome.exe"
           foreach ($f in $l) {
             $t0 = Get-Date
-            Start-Process $chrome -ArgumentList '--user-data-dir=C:\perfil','--no-first-run','--no-default-browser-check','--no-sandbox','--disable-features=HttpsUpgrades,HttpsFirstBalancedModeAutoEnable,InsecureDownloadWarnings','--unsafely-treat-insecure-origin-as-secure=http://baixar.kon-teste.example',"http://baixar.kon-teste.example/$f.exe"
+            Start-Process $chrome -ArgumentList '--user-data-dir=C:\perfil','--no-first-run','--no-default-browser-check','--no-sandbox','--disable-features=HttpsUpgrades,HttpsFirstBalancedModeAutoEnable,InsecureDownloadWarnings','--unsafely-treat-insecure-origin-as-secure=http://baixar.kon-teste.example:8099',"http://baixar.kon-teste.example:8099/$f.exe"
             Start-Sleep 25
             $a = Get-ChildItem C:\baixados | ForEach-Object { "$($_.Name) ($($_.Length))" }
             $zona = Get-Content "C:\baixados\$f.exe" -Stream Zone.Identifier -ErrorAction SilentlyContinue | Out-String
