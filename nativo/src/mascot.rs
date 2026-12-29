@@ -38,6 +38,12 @@ impl Style {
     /// Corpo escuro: pede olhos claros e contorno de luz.
     pub fn dark(&self) -> bool { self.body.is_none_or(|c| { let c = hex(c); 0.299 * c.r() as f32 + 0.587 * c.g() as f32 + 0.114 * (c.b() as f32) < 84.0 }) }
 }
+/// Cor e olhos guardados por uma versão antiga: passa para a opção equivalente de agora, para os Ajustes mostrarem a escolha certa.
+pub fn known(color: &str, eyes: &str) -> (String, String) {
+    let own = color.len() == 7 && color.strip_prefix('#').is_some_and(|h| u32::from_str_radix(h, 16).is_ok());
+    let c = if own || COLORS.iter().any(|c| c.0 == color) { color } else if color == "lilas" { "roxo" } else { "auto" };
+    (c.into(), if EYES.iter().any(|e| e.1 == eyes) { eyes } else { "classico" }.into())
+}
 /// Na cor própria, as orelhas são a mesma cor puxada para o tom vizinho, um pouco mais viva (num cinza, só mais clara ou mais escura).
 fn ear_of(c: u32) -> u32 {
     let h = egui::epaint::Hsva::from_rgb([(c >> 16 & 255) as f32 / 255.0, (c >> 8 & 255) as f32 / 255.0, (c & 255) as f32 / 255.0]);
@@ -236,6 +242,8 @@ mod t {
     use super::*;
     #[test] fn cor_propria() {
         assert_eq!(Style::from_ids("#7c5cff", "classico").body, Some(0x7C5CFF)); assert_eq!(Style::from_ids("#zz", "x"), Style::from_ids("auto", "classico"));
+        let k = |a: &str, b: &str| known(a, b); let t = |a: &str, b: &str| (a.to_string(), b.to_string());
+        assert_eq!(k("lilas", "brilho"), t("roxo", "classico")); assert_eq!(k("azul", "grande"), t("auto", "grande")); assert_eq!(k("#12ab9F", "redondo"), t("#12ab9F", "redondo")); assert_eq!(k("#zz", ""), t("auto", "classico")); assert_eq!(k("menta", "classico"), t("menta", "classico"));
         assert_eq!(Style::from_ids("auto", "").ears, Some(0x2F94FF)); assert_eq!(Style::from_ids("roxo", "").ears, Some(0x8A68FF)); assert_eq!(Style::from_ids("preto", "").ears, None); assert_eq!(Style::from_ids("lilas", "quadrado"), Style::from_ids("auto", "classico"));
         assert!(Style::from_ids("auto", "").dark()); assert!(!Style::from_ids("branco", "").dark()); assert!(Style::from_ids("#201040", "").dark());
         for (h, t) in [(0.1, 0.2), (0.6, 0.5), (0.8, 0.9)] { let (h2, t2) = to_hue_tone(hue_tone(h, t)); assert!((h - h2).abs() < 0.02 && (t - t2).abs() < 0.02, "{h} {t} → {h2} {t2}"); }

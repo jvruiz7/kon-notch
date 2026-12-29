@@ -79,6 +79,7 @@ impl Settings {
         let mut s: Self = serde_json::from_value(cur).unwrap_or_default();
         // 2.1: o Kon passa a aparecer nos seus prints (antes sumia por padrão); quem quiser liga de novo nos Ajustes
         if loaded.get("rev").is_none() { s.hide_in_capture = false; s.rev = 1; }
+        (s.mascot_color, s.mascot_eyes) = crate::mascot::known(&s.mascot_color, &s.mascot_eyes);
         s
     }
     pub fn save(&self) {
