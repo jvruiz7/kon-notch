@@ -19,7 +19,7 @@ fn tint(m: Mood) -> Color32 {
 pub enum Eyes { Oval, Round, Big }
 pub const EYES: [(Eyes, &str, &str); 3] = [(Eyes::Oval, "classico", "Ovais"), (Eyes::Round, "redondo", "Redondos"), (Eyes::Big, "grande", "Grandes")];
 /// Corpo preto com a cor nas orelhas; "auto" é o Kon de fábrica. Preto e branco são os lisos.
-pub const COLORS: [(&str, &str, u32); 8] = [("auto", "Roxo", 0x8A68FF), ("azul", "Azul", 0x4696FF), ("menta", "Menta", 0x35CFA0), ("amarelo", "Amarelo", 0xFFC93C), ("laranja", "Laranja", 0xFF8A3D), ("rosa", "Rosa", 0xFF69AA), ("preto", "Preto", 0x0D0E14), ("branco", "Branco", 0xFFFFFF)];
+pub const COLORS: [(&str, &str, u32); 8] = [("auto", "Azul", 0x2F94FF), ("roxo", "Roxo", 0x8A68FF), ("menta", "Menta", 0x35CFA0), ("amarelo", "Amarelo", 0xFFC93C), ("laranja", "Laranja", 0xFF8A3D), ("rosa", "Rosa", 0xFF69AA), ("preto", "Preto", 0x0D0E14), ("branco", "Branco", 0xFFFFFF)];
 
 /// `body`: cor do corpo (nada = preto). `ears`: cor do degradê das orelhas.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -236,7 +236,7 @@ mod t {
     use super::*;
     #[test] fn cor_propria() {
         assert_eq!(Style::from_ids("#7c5cff", "classico").body, Some(0x7C5CFF)); assert_eq!(Style::from_ids("#zz", "x"), Style::from_ids("auto", "classico"));
-        assert_eq!(Style::from_ids("preto", "").ears, None); assert_eq!(Style::from_ids("lilas", "quadrado"), Style::from_ids("auto", "classico"));
+        assert_eq!(Style::from_ids("auto", "").ears, Some(0x2F94FF)); assert_eq!(Style::from_ids("roxo", "").ears, Some(0x8A68FF)); assert_eq!(Style::from_ids("preto", "").ears, None); assert_eq!(Style::from_ids("lilas", "quadrado"), Style::from_ids("auto", "classico"));
         assert!(Style::from_ids("auto", "").dark()); assert!(!Style::from_ids("branco", "").dark()); assert!(Style::from_ids("#201040", "").dark());
         for (h, t) in [(0.1, 0.2), (0.6, 0.5), (0.8, 0.9)] { let (h2, t2) = to_hue_tone(hue_tone(h, t)); assert!((h - h2).abs() < 0.02 && (t - t2).abs() < 0.02, "{h} {t} → {h2} {t2}"); }
     }
