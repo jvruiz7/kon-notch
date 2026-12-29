@@ -70,12 +70,14 @@ fn handle(mut c: TcpStream, st: &Shared, repaint: &(dyn Fn() + Send + Sync)) -> 
     r.read_line(&mut line)?;
     let ok_path = line.starts_with("POST /claude");
     let mut len = 0usize;
+    let mut web = false;
     loop {
         let mut h = String::new();
         if r.read_line(&mut h)? == 0 || h == "\r\n" || h == "\n" { break; }
-        if let Some((k, v)) = h.split_once(':') { if k.eq_ignore_ascii_case("content-length") { len = v.trim().parse().unwrap_or(0); } }
+        if let Some((k, v)) = h.split_once(':') { if k.eq_ignore_ascii_case("content-length") { len = v.trim().parse().unwrap_or(0); } if k.eq_ignore_ascii_case("origin") || k.eq_ignore_ascii_case("sec-fetch-site") { web = true; } }
     }
-    if !ok_path || len > 2_000_000 { return reply(&mut c, 404, ""); }
+    // um site aberto no navegador não pode falar com o Kon: só programas do computador
+    if !ok_path || web || len > 2_000_000 { return reply(&mut c, 404, ""); }
     let mut body = vec![0; len];
     r.read_exact(&mut body)?;
     let ev: Value = serde_json::from_slice(&body).unwrap_or(json!({}));
@@ -89,7 +91,15 @@ fn handle(mut c: TcpStream, st: &Shared, repaint: &(dyn Fn() + Send + Sync)) -> 
             g.perms.push(Perm { id, tool: s(&ev["tool_name"]), input: ev["tool_input"].clone(), cwd: s(&ev["cwd"]), reply: tx });
         }
         repaint();
-        let decision = rx.recv_timeout(HOLD).ok().flatten();
+        // espera a sua resposta; se você responder no terminal, o Claude Code fecha a conexão e o cartão some na hora
+        let t0 = Instant::now();
+        let _ = c.set_read_timeout(Some(Duration::from_millis(1)));
+        let decision = loop {
+            match rx.recv_timeout(Duration::from_millis(250)) { Ok(d) => break d, Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break None, Err(_) => {} }
+            if t0.elapsed() >= HOLD { break None; }
+            let mut b = [0u8; 1];
+            if matches!(c.peek(&mut b), Ok(0)) { break None; }
+        };
         st.lock().unwrap().perms.retain(|p| p.id != id);
         repaint();
         return reply(&mut c, 200, &perm_output(decision, &ev).to_string());
@@ -158,8 +168,9 @@ fn on_event(g: &mut State, name: &str, ev: &Value) {
             let tool = ev["tool_name"].as_str().unwrap_or(""); let i = &ev["tool_input"];
             if matches!(tool, "Edit" | "MultiEdit" | "Write" | "NotebookEdit") {
                 let e0 = if tool == "MultiEdit" { &i["edits"][0] } else { i };
+                for e in i["edits"].as_array().into_iter().flatten().skip(1) { l.plus += lines_of(e["new_string"].as_str().unwrap_or("")); l.minus += lines_of(e["old_string"].as_str().unwrap_or("")); }
                 let (old, new) = match tool { "Write" => ("", i["content"].as_str().unwrap_or("")), "NotebookEdit" => ("", i["new_source"].as_str().unwrap_or("")), _ => (e0["old_string"].as_str().unwrap_or(""), e0["new_string"].as_str().unwrap_or("")) };
-                l.file = base_name(i["file_path"].as_str().or(i["notebook_path"].as_str()).unwrap_or("")).to_uppercase();
+                l.file = base_name(i["file_path"].as_str().or(i["notebook_path"].as_str()).unwrap_or(""));
                 l.removed = clip(first_line(old), 70); l.added = clip(first_line(new), 70);
                 l.plus += lines_of(new); l.minus += lines_of(old); l.stage = l.stage.max(1);
             } else if tool == "Bash" && is_test(i["command"].as_str().unwrap_or("")) { l.stage = l.stage.max(2); }
@@ -169,6 +180,25 @@ fn on_event(g: &mut State, name: &str, ev: &Value) {
         _ => {}
     }
 }
+
+/// Prévia do que muda (até 2 linhas que saem e 2 que entram) e quantas ficaram de fora.
+pub fn perm_diff(p: &Perm) -> (Vec<(char, String)>, usize) {
+    let i = &p.input;
+    let ls = |v: &Value| -> Vec<String> { v.as_str().unwrap_or("").lines().map(|l| l.replace('\t', "  ")).filter(|l| !l.trim().is_empty()).map(|l| clip(l, 200)).collect() };
+    let take = |v: Vec<String>, c: char, n: usize| -> (Vec<(char, String)>, usize) { let k = v.len().saturating_sub(n); (v.into_iter().take(n).map(|l| (c, l)).collect(), k) };
+    match p.tool.as_str() {
+        "Edit" | "MultiEdit" => {
+            let e = if p.tool == "MultiEdit" { &i["edits"][0] } else { i };
+            let (mut a, m1) = take(ls(&e["old_string"]), '-', 2); let (b, m2) = take(ls(&e["new_string"]), '+', 2);
+            a.extend(b); (a, m1 + m2 + i["edits"].as_array().map_or(0, |x| x.len().saturating_sub(1)))
+        }
+        "Write" => take(ls(&i["content"]), '+', 3),
+        "NotebookEdit" => take(ls(&i["new_source"]), '+', 3),
+        _ => (vec![], 0),
+    }
+}
+/// Altura do cartão de aprovação (com a prévia, se houver).
+pub fn perm_size(p: &Perm) -> (f32, f32) { let (d, m) = perm_diff(p); if d.is_empty() { (470.0, 100.0) } else { (520.0, 116.0 + d.len() as f32 * 17.0 + if m > 0 { 14.0 } else { 0.0 }) } }
 
 /// Título e detalhe do pedido de permissão, iguais aos do Kon atual.
 pub fn perm_text(p: &Perm) -> (String, String) {
@@ -196,7 +226,7 @@ fn settings_path() -> std::path::PathBuf {
 }
 fn read_cfg() -> Result<Value, String> {
     match std::fs::read_to_string(settings_path()) {
-        Ok(t) => serde_json::from_str(&t).map_err(|e| format!("Não consegui ler ~/.claude/settings.json: {e}")),
+        Ok(t) => serde_json::from_str(t.trim_start_matches('\u{feff}')).map_err(|e| format!("Não consegui ler ~/.claude/settings.json: {e}")),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(json!({})),
         Err(e) => Err(format!("Não consegui ler ~/.claude/settings.json: {e}")),
     }
@@ -219,7 +249,10 @@ fn write_cfg(cfg: &Value) -> Result<(), String> {
     let p = settings_path();
     if let Some(d) = p.parent() { std::fs::create_dir_all(d).map_err(|e| e.to_string())?; }
     if p.exists() { let _ = std::fs::copy(&p, p.with_extension("json.kon-backup")); }
-    std::fs::write(&p, serde_json::to_string_pretty(cfg).unwrap_or_default()).map_err(|e| e.to_string())
+    // grava num temporário e troca: o arquivo do Claude Code nunca fica pela metade
+    let tmp = p.with_extension("json.kon-tmp");
+    std::fs::write(&tmp, serde_json::to_string_pretty(cfg).unwrap_or_default()).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &p).map_err(|e| e.to_string())
 }
 pub fn hooks_state() -> (bool, bool) {
     let Ok(cfg) = read_cfg() else { return (false, false) };
@@ -252,13 +285,17 @@ mod t {
         assert_eq!(s["hooks"]["Stop"][0]["hooks"].as_array().unwrap().len(), 1);
         assert!(s["hooks"].get("PreToolUse").is_none());
     }
+    #[test] fn previa_do_diff() {
+        let p = Perm { id: 1, tool: "Edit".into(), input: json!({"old_string": "a\nb\nc", "new_string": "x"}), cwd: String::new(), reply: channel().0 };
+        let (d, m) = perm_diff(&p); assert_eq!((d.len(), m), (3, 1)); assert_eq!(perm_size(&p), (520.0, 181.0));
+    }
     #[test] fn testes() { assert!(is_test("npm run test")); assert!(is_test("cargo test --release")); assert!(!is_test("ls -la")); }
     #[test] fn fluxo() {
         let mut g = State::default();
         on_event(&mut g, "UserPromptSubmit", &json!({"prompt": "\nArruma o login\nmais", "session_id": "a"}));
         assert_eq!(g.live.title, "Arruma o login");
         on_event(&mut g, "PreToolUse", &json!({"tool_name": "Edit", "tool_input": {"file_path": "C:\\x\\app.ts", "old_string": "a\nb", "new_string": "c"}}));
-        assert_eq!((g.live.file.as_str(), g.live.plus, g.live.minus, g.live.stage), ("APP.TS", 1, 2, 1));
+        assert_eq!((g.live.file.as_str(), g.live.plus, g.live.minus, g.live.stage), ("app.ts", 1, 2, 1));
         on_event(&mut g, "Stop", &json!({"session_id": "a"}));
         assert_eq!(g.live.status, Status::Done);
     }

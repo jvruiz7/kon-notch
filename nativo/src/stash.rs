@@ -46,8 +46,14 @@ impl Stash {
     pub fn remove(&mut self, id: u64) { self.list.retain(|i| i.id != id); self.save(); }
 }
 
-pub fn open(path: &str) { let _ = std::process::Command::new("explorer").arg(path).spawn(); }
-pub fn reveal(path: &str) { let _ = std::process::Command::new("explorer").arg(format!("/select,{path}")).spawn(); }
+pub fn open(path: &str) -> Result<(), String> { crate::quick::open_shell(path) }
+pub fn reveal(path: &str) {
+    // o Explorer lê a linha de comando do jeito dele: só o caminho vai entre aspas, senão pastas com espaço abrem em Documentos
+    let mut c = std::process::Command::new("explorer");
+    #[cfg(windows)] { use std::os::windows::process::CommandExt; c.raw_arg(format!("/select,\"{path}\"")); }
+    #[cfg(not(windows))] { c.arg(path); }
+    let _ = c.spawn();
+}
 
 pub fn icon(ext: &str) -> char {
     use crate::icons as ic;

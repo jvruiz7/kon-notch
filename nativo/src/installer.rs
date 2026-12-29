@@ -45,7 +45,14 @@ mod imp {
     /// Registra em "Aplicativos instalados" (Configurações do Windows), com a versão atual.
     pub fn register() {
         // instalado pelo KonSetup.exe: o instalador cuida do registro e da desinstalação
-        if dir().join("Desinstalar.exe").exists() { return; }
+        // (depois de uma atualização automática, só a versão mostrada pelo Windows precisa mudar)
+        if dir().join("Desinstalar.exe").exists() {
+            unsafe {
+                let mut k = HKEY::default();
+                if RegOpenKeyExW(HKEY_CURRENT_USER, &HSTRING::from(UNINSTALL_KEY), None, KEY_SET_VALUE, &mut k).is_ok() { set_sz(k, "DisplayVersion", env!("CARGO_PKG_VERSION")); let _ = RegCloseKey(k); }
+            }
+            return;
+        }
         let exe = installed_exe();
         unsafe {
             let mut k = HKEY::default();

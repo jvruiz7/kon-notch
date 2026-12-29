@@ -99,10 +99,14 @@ pub fn ask_with(st: &Shared, q: String, context: Option<String>, file: Option<st
         let mut g = st.lock().unwrap();
         if g.id != id { return; }
         match res {
-            Ok(r) => { g.sources = r.sources; g.fell_back = r.fell_back.clone(); g.new_model = r.fell_back.map(|f| f.1); g.tokens = r.tokens; let a = g.answer.clone(); if let (Some(l), Some(h)) = (g.history.last_mut(), history.last()) { l.text = h.text.clone(); } g.history.push(Msg { user: false, text: a, att: None }); }
+            Ok(_) if g.answer.trim().is_empty() => {
+                g.answer = "A IA respondeu vazio. Tente perguntar de outro jeito.".into();
+                g.error = Some(("EMPTY".into(), req.provider.clone())); g.history.pop();
+            }
+            Ok(r) => { g.sources = r.sources; g.fell_back = r.fell_back.clone(); g.new_model = r.fell_back.map(|f| f.1); g.tokens = r.tokens; let a = g.answer.clone(); if let (Some(l), Some(h)) = (g.history.last_mut(), history.last()) { l.text = h.text.clone(); l.att = h.att.clone(); } g.history.push(Msg { user: false, text: a, att: None }); }
             Err((code, msg)) => {
                 let p = if req.provider == "claude" { "Claude" } else { "Gemini" };
-                g.answer = if code == "NO_KEY" { format!("Adicione sua chave {} em Configurações para usar o {p}.", if req.provider == "claude" { "ANTHROPIC_API_KEY" } else { "GEMINI_API_KEY" }) } else { format!("{p}: {msg}") };
+                g.answer = if code == "NO_KEY" { format!("Adicione sua chave {} em Configurações para usar o {p}.", if req.provider == "claude" { "ANTHROPIC_API_KEY" } else { "GEMINI_API_KEY" }) } else { friendly(&code, &msg, p) };
                 g.error = Some((code, req.provider.clone()));
                 g.history.pop();
             }
@@ -110,6 +114,28 @@ pub fn ask_with(st: &Shared, q: String, context: Option<String>, file: Option<st
         g.phase = Phase::Done;
         drop(g); repaint();
     });
+}
+
+/// Erros das APIs em português, dizendo o que fazer.
+pub fn friendly(code: &str, msg: &str, p: &str) -> String {
+    let m = msg.to_lowercase();
+    match code {
+        "401" | "403" => format!("O {p} recusou a chave. Confira ou troque a chave nos Ajustes."),
+        "400" if m.contains("api key") => format!("O {p} recusou a chave. Confira ou troque a chave nos Ajustes."),
+        "400" if m.contains("credit") => format!("Sua conta do {p} está sem créditos."),
+        "429" => format!("Você chegou ao limite de uso do {p}. Espere um pouco ou troque de IA no botão ao lado do campo."),
+        "500" | "502" | "503" | "504" | "529" => format!("O {p} está sobrecarregado agora. Tente de novo em instantes."),
+        "NET" => "Sem conexão com a internet. Confira a rede e tente de novo.".into(),
+        _ => format!("{p}: {msg}"),
+    }
+}
+/// Tira a marcação que alguns modelos insistem em usar (**negrito**, # títulos, * listas).
+pub fn plain(s: &str) -> String {
+    s.split('\n').map(|l| {
+        let t = l.trim_start(); let ind = &l[..l.len() - t.len()];
+        let t = if let Some(r) = t.strip_prefix("* ").or(t.strip_prefix("- ")) { format!("• {}", r.trim_start()) } else if t.starts_with('#') { t.trim_start_matches('#').trim_start().to_string() } else { t.to_string() };
+        format!("{ind}{}", t.replace("**", "").replace("__", ""))
+    }).collect::<Vec<_>>().join("\n")
 }
 
 pub fn cancel(st: &Shared) { let mut g = st.lock().unwrap(); g.id += 1; *g = Ask { id: g.id, ..Default::default() }; }
@@ -150,7 +176,7 @@ fn gemini(req: &Req, model: &str, h: &[Msg], on_text: &dyn Fn(&str), alive: &dyn
     sse(r.into_reader(), alive, |v| {
         if let Some(t) = v["usageMetadata"]["totalTokenCount"].as_u64() { tokens = t; }
         let c = &v["candidates"][0];
-        if let Some(parts) = c["content"]["parts"].as_array() { for p in parts { if let Some(t) = p["text"].as_str() { on_text(t); } } }
+        if let Some(parts) = c["content"]["parts"].as_array() { for p in parts { if p["thought"].as_bool() == Some(true) { continue; } if let Some(t) = p["text"].as_str() { on_text(t); } } }
         if let Some(gc) = c["groundingMetadata"]["groundingChunks"].as_array() {
             for g in gc { if let Some(u) = g["web"]["uri"].as_str() { if !sources.iter().any(|s| s.0 == u) && sources.len() < 6 { sources.push((u.into(), g["web"]["title"].as_str().unwrap_or(u).into())); } } }
         }
@@ -245,6 +271,7 @@ pub fn kon_tokens_today() -> u64 {
 #[cfg(test)]
 mod t {
     use super::*;
+    #[test] fn texto_limpo() { assert_eq!(plain("## Título\n* **um** item\n- dois\n2 * 3"), "Título\n• um item\n• dois\n2 * 3"); assert!(friendly("429", "Quota exceeded", "Gemini").contains("limite")); }
     #[test] fn le_sse_do_gemini_e_do_claude() {
         let g = "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Olá\"}]}}]}\n\ndata: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\" mundo\"}]},\"groundingMetadata\":{\"groundingChunks\":[{\"web\":{\"uri\":\"https://a.com\",\"title\":\"A\"}}]}}],\"usageMetadata\":{\"totalTokenCount\":12}}\n";
         let mut out = String::new(); let mut src = 0;

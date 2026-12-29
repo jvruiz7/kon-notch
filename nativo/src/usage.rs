@@ -51,7 +51,7 @@ fn price(m: &str) -> (f64, f64) {
     else if m.contains("haiku") { if m.contains("3-5") || m.contains("3-haiku") { (0.8, 4.0) } else { (1.0, 5.0) } }
     else { (3.0, 15.0) }
 }
-fn family(m: &str) -> &'static str { let m = m.to_lowercase(); if m.contains("opus") { "Opus" } else if m.contains("haiku") { "Haiku" } else if m.contains("sonnet") { "Sonnet" } else { "Outros" } }
+fn family(m: &str) -> &'static str { let m = m.to_lowercase(); if m.contains("opus") { "Opus" } else if m.contains("haiku") { "Haiku" } else if m.contains("sonnet") { "Sonnet" } else if m.contains("fable") { "Fable" } else { "Outros" } }
 fn plan_limit(p: &str) -> Option<u64> { match p { "pro" => Some(19_000), "max5" => Some(88_000), "max20" => Some(220_000), _ => None } }
 
 fn roots() -> Vec<PathBuf> {

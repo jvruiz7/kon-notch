@@ -1,7 +1,7 @@
 name: Kon nativo (Rust)
 on:
   push:
-    branches: [main]
+    branches: [main, "revisao-**"]
     paths: ["nativo/**", ".github/workflows/nativo.yml"]
 permissions:
   contents: write
@@ -50,6 +50,26 @@ jobs:
           Write-Host "Memória: $mb MB · tamanho do exe: $kb KB"
           "MEM=$mb" >> $env:GITHUB_ENV; "SIZE=$kb" >> $env:GITHUB_ENV
           Stop-Process -Id $p.Id -Force
+      - name: Usa o Kon como uma pessoa (atalhos, tela cheia, OCR, Ajustes, bandeja)
+        shell: pwsh
+        env: { GH_TOKEN: "${{ github.token }}" }
+        timeout-minutes: 12
+        run: |
+          gh release download -R pal1000/mesa-dist-win -p 'mesa3d-*-release-msvc.7z' -D mesa
+          7z x (Get-ChildItem mesa\*.7z).FullName -omesa\x x64\opengl32.dll x64\libgallium_wgl.dll -y | Out-Null
+          New-Item -ItemType Directory -Force uso | Out-Null
+          Copy-Item target\release\kon.exe uso\; Copy-Item mesa\x\x64\*.dll uso\
+          pip install --quiet pillow psutil
+          $env:PYTHONIOENCODING = 'utf-8'
+          python tests_ui\windows.py uso\kon.exe fotos
+      - name: Guarda as fotos do teste (ramo temporário, só em revisão)
+        if: always() && startsWith(github.ref, 'refs/heads/revisao-')
+        shell: bash
+        run: |
+          [ -d fotos ] || exit 0
+          cd fotos && git init -q && git checkout -qb fotos-ci && git add -A
+          git -c user.name=kon-ci -c user.email=ci@users.noreply.github.com commit -qm fotos
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" fotos-ci
       - name: Monta o instalador (KonSetup.exe)
         shell: pwsh
         run: |
@@ -61,7 +81,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
           Write-Host "Instalador: $([math]::Round((Get-Item installer\KonSetup.exe).Length / 1KB)) KB"
       - name: Publica a versão (o Kon instalado se atualiza sozinho)
-        if: contains(github.event.head_commit.message, '[publicar]')
+        if: github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publicar]')
         shell: pwsh
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |

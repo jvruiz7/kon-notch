@@ -6,6 +6,7 @@ mod calc;
 mod calendar;
 mod claude;
 mod clipboard;
+mod glass;
 mod hotkeys;
 mod installer;
 mod icons;
@@ -14,6 +15,7 @@ mod mascot;
 mod lyrics;
 mod media;
 mod tasks;
+mod theme;
 mod translate;
 mod updater;
 mod usage;
@@ -56,7 +58,8 @@ fn main() -> eframe::Result<()> {
             .with_resizable(false)
             .with_always_on_top()
             .with_taskbar(false)
-            .with_mouse_passthrough(cfg!(windows)),
+            // nasce sem "clique atravessa": com ele desde a criação, o Windows não desenha a janela até o modo mudar uma vez
+            .with_mouse_passthrough(false),
         vsync: true,
         renderer,
         ..Default::default()
@@ -78,6 +81,7 @@ fn main() -> eframe::Result<()> {
         let _ = std::fs::write(d.join("erro.log"), format!("{e:?}\n"));
         installer::message(&format!("O Kon não conseguiu abrir a janela:\n\n{e}\n\nAtualize o driver de vídeo e tente de novo. O detalhe ficou salvo em %APPDATA%\\KonNativo\\erro.log"), false);
     }
+    if r.is_ok() { platform::exit_now(); }
     r
 }
 

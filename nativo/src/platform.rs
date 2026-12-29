@@ -29,8 +29,84 @@ mod imp {
     }
 
     fn hwnd() -> Option<HWND> {
-        // a janela do Kon nativo tem o título "KonNativo" (o Kon antigo, em Electron, usa "Kon") e é da nossa classe (winit)
-        unsafe { FindWindowW(None, w!("KonNativo")).ok() }
+        // a janela do Kon nativo tem o título "KonNativo" (o Kon antigo, em Electron, usa "Kon") e é da nossa classe (winit).
+        // Guarda a última encontrada: procurar entre todas as janelas 33 vezes por segundo gastava CPU à toa.
+        static LAST: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+        use std::sync::atomic::Ordering::Relaxed;
+        let c = HWND(LAST.load(Relaxed) as *mut _);
+        if !c.0.is_null() && unsafe { IsWindow(Some(c)) }.as_bool() { return Some(c); }
+        let h = unsafe { FindWindowW(None, w!("KonNativo")).ok() }?;
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(h, Some(&mut pid)); }
+        if pid != std::process::id() { return None; } // ao atualizar, a versão antiga ainda pode estar fechando
+        LAST.store(h.0 as isize, Relaxed);
+        Some(h)
+    }
+    /// Canto de cima da janela, em pixels físicos.
+    pub fn window_origin() -> Option<(i32, i32)> { let h = hwnd()?; let mut r = RECT::default(); unsafe { GetWindowRect(h, &mut r).ok()?; } Some((r.left, r.top)) }
+    /// "Efeitos de animação" desligados em Configurações > Acessibilidade.
+    pub fn reduced_motion() -> bool {
+        let mut on = windows::core::BOOL(1);
+        unsafe { let _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut on as *mut _ as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)); }
+        !on.as_bool()
+    }
+    /// Papel de parede do monitor em que o Kon está (cada monitor pode ter o seu).
+    pub fn wallpaper() -> Option<crate::glass::Wall> {
+        use windows::core::PCWSTR;
+        use windows::Win32::Graphics::Gdi::{MonitorFromWindow, MONITOR_DEFAULTTONEAREST};
+        use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_MULTITHREADED};
+        use windows::Win32::UI::Shell::{DesktopWallpaper, IDesktopWallpaper};
+        thread_local! { static DW: std::cell::RefCell<Option<IDesktopWallpaper>> = const { std::cell::RefCell::new(None) }; }
+        unsafe {
+            let h = hwnd()?;
+            let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+            if !GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut mi).as_bool() { return None; }
+            let r = mi.rcMonitor;
+            let mut wall = crate::glass::Wall { x: r.left, y: r.top, w: (r.right - r.left).max(1), h: (r.bottom - r.top).max(1), mode: 4, bg: [32, 40, 72], ..Default::default() };
+            let dw = DW.with(|d| { let mut d = d.borrow_mut(); if d.is_none() { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); *d = CoCreateInstance(&DesktopWallpaper, None, CLSCTX_ALL).ok(); } d.clone() });
+            let Some(dw) = dw else { return Some(wall) };
+            let take = |p: windows::core::PWSTR| { let s = p.to_string().unwrap_or_default(); CoTaskMemFree(Some(p.0 as *const _)); s };
+            if let Ok(p) = dw.GetPosition() { wall.mode = p.0.clamp(0, 5) as u8; }
+            if let Ok(c) = dw.GetBackgroundColor() { wall.bg = [c.0 as u8, (c.0 >> 8) as u8, (c.0 >> 16) as u8]; }
+            let mut all: Option<RECT> = None;
+            let mut first = None;
+            match dw.GetMonitorDevicePathCount() {
+                Ok(n) => for i in 0..n {
+                    let Ok(id) = dw.GetMonitorDevicePathAt(i) else { continue };
+                    let ids = PCWSTR(id.0);
+                    if let Ok(mr) = dw.GetMonitorRECT(ids) {
+                        all = Some(all.map_or(mr, |a| RECT { left: a.left.min(mr.left), top: a.top.min(mr.top), right: a.right.max(mr.right), bottom: a.bottom.max(mr.bottom) }));
+                        let path = dw.GetWallpaper(ids).map(take).unwrap_or_default();
+                        if (mr.left - r.left).abs() <= 2 && (mr.top - r.top).abs() <= 2 { wall.path = path; } else if first.is_none() { first = Some(path); }
+                    }
+                    CoTaskMemFree(Some(id.0 as *const _));
+                },
+                Err(_) => { DW.with(|d| *d.borrow_mut() = None); } // o Explorer reiniciou: conecta de novo na próxima
+            }
+            if wall.path.is_empty() { if let Some(p) = first { wall.path = p; } }
+            if wall.mode == 5 { wall.span = all.map(|a| (a.left, a.top, a.right - a.left, a.bottom - a.top)); }
+            Some(wall)
+        }
+    }
+    pub fn is_visible() -> bool { hwnd().map_or(true, |h| unsafe { IsWindowVisible(h).as_bool() }) }
+    /// Botão esquerdo do mouse apertado (em qualquer janela).
+    pub fn mouse_down() -> bool { unsafe { (windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(1) as u16 & 0x8000) != 0 } }
+    /// Muda a cada cópia feita no Windows: dá para saber se algo foi copiado sem abrir a área de transferência.
+    pub fn clip_seq() -> u32 { unsafe { windows::Win32::System::DataExchange::GetClipboardSequenceNumber() } }
+    /// Gerenciadores de senha marcam o que copiam para que históricos não guardem.
+    pub fn clip_private() -> bool {
+        use windows::Win32::System::DataExchange::{IsClipboardFormatAvailable, RegisterClipboardFormatW};
+        unsafe { [w!("ExcludeClipboardContentFromMonitorProcessing"), w!("Clipboard Viewer Ignore")].iter().any(|n| { let f = RegisterClipboardFormatW(*n); f != 0 && IsClipboardFormatAvailable(f).is_ok() }) }
+    }
+    /// Área de Trabalho de verdade (com o OneDrive ela sai de C:\Users\você\Desktop).
+    pub fn desktop_dir() -> Option<std::path::PathBuf> {
+        use windows::Win32::UI::Shell::{FOLDERID_Desktop, SHGetKnownFolderPath, KNOWN_FOLDER_FLAG};
+        unsafe {
+            let p = SHGetKnownFolderPath(&FOLDERID_Desktop, KNOWN_FOLDER_FLAG(0), None).ok()?;
+            let s = p.to_string().ok();
+            windows::Win32::System::Com::CoTaskMemFree(Some(p.0 as *const _));
+            s.map(std::path::PathBuf::from).filter(|p| p.is_dir())
+        }
     }
 
     /// Cursor e janela, os dois em pixels físicos (o processo é "per-monitor DPI aware", então não há mistura de escalas).
@@ -159,6 +235,17 @@ mod imp {
 
     /// Esconde/mostra a janela do Kon (tela cheia).
     pub fn set_visible(on: bool) { if let Some(h) = hwnd() { unsafe { let _ = ShowWindow(h, if on { SW_SHOWNOACTIVATE } else { SW_HIDE }); } } }
+    /// Mostra a janela a partir de outra thread. Janela escondida não recebe pedido de desenho no Windows: quem
+    /// a traz de volta precisa estar fora do laço da interface, senão ela nunca mais aparece.
+    pub fn show_async() { if let Some(h) = hwnd() { unsafe { let _ = ShowWindowAsync(h, SW_SHOWNOACTIVATE); } } poke(); }
+    /// Garante um redesenho. Enquanto um menu está aberto, o Windows pode descartar o pedido de desenho que a interface
+    /// usa (pintura "interna", sem área marcada), e ela ficava esperando para sempre. Com a área marcada ele não se perde.
+    pub fn poke() { if let Some(h) = hwnd() { unsafe { let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(h), None, false); } } }
+    /// Encerra já, com tudo salvo: a saída normal espera cada DLL (inclusive a do driver de vídeo) e pode travar.
+    pub fn exit_now() -> ! {
+        unsafe { let _ = windows::Win32::System::Threading::TerminateProcess(windows::Win32::System::Threading::GetCurrentProcess(), 0); }
+        std::process::exit(0)
+    }
 
     /// Iniciar com o Windows (HKCU\...\Run).
     pub fn set_autostart(on: bool) -> bool {
@@ -282,12 +369,54 @@ mod imp {
         Ok(out.join("\n"))
     }
 
+    /// Traz uma janela do Kon para a frente, com o teclado. Devolve true quando ela já está na frente.
+    pub fn raise_window(title: &str) -> bool {
+        use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+        let t: Vec<u16> = title.encode_utf16().chain([0]).collect();
+        unsafe {
+            let Ok(h) = FindWindowW(None, windows::core::PCWSTR(t.as_ptr())) else { return false };
+            let mut pid = 0u32; GetWindowThreadProcessId(h, Some(&mut pid));
+            if pid != std::process::id() { return false; }
+            if IsIconic(h).as_bool() { let _ = ShowWindow(h, SW_RESTORE); }
+            let fg = GetForegroundWindow();
+            if fg == h { return true; }
+            if !SetForegroundWindow(h).as_bool() && !fg.0.is_null() {
+                // o Windows só deixa trocar a janela da frente quem recebeu a última tecla ou clique
+                let (me, other) = (GetCurrentThreadId(), GetWindowThreadProcessId(fg, None));
+                if other != 0 && other != me && AttachThreadInput(me, other, true).as_bool() {
+                    let _ = BringWindowToTop(h); let _ = SetForegroundWindow(h);
+                    let _ = AttachThreadInput(me, other, false);
+                }
+            }
+            GetForegroundWindow() == h
+        }
+    }
+
+    /// Com o teclado na ilha (Perguntar, Traduzir...). Fora disso ela nunca pega o foco.
+    static FOCUSABLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    fn wanted_ex(ex: u32) -> u32 {
+        let ex = (ex | WS_EX_TOOLWINDOW.0) & !WS_EX_APPWINDOW.0;
+        if FOCUSABLE.load(std::sync::atomic::Ordering::Relaxed) { ex & !WS_EX_NOACTIVATE.0 } else { ex | WS_EX_NOACTIVATE.0 }
+    }
+    /// O winit regrava os estilos da janela a cada troca de "clique atravessa" e apagava os do Kon
+    /// (ele voltava ao Alt+Tab e um clique roubava o foco). Aqui cada troca é corrigida antes de valer.
+    unsafe extern "system" fn keep_styles(h: HWND, msg: u32, wp: windows::Win32::Foundation::WPARAM, lp: windows::Win32::Foundation::LPARAM, _id: usize, _data: usize) -> windows::Win32::Foundation::LRESULT {
+        unsafe {
+            if msg == WM_STYLECHANGING && wp.0 as i32 == GWL_EXSTYLE.0 && lp.0 != 0 {
+                let st = &mut *(lp.0 as *mut STYLESTRUCT);
+                st.styleNew = wanted_ex(st.styleNew);
+            }
+            windows::Win32::UI::Shell::DefSubclassProc(h, msg, wp, lp)
+        }
+    }
+
     /// Esconde o Kon da barra de tarefas e do Alt+Tab, e o mantém acima de tudo.
     pub fn make_tool_window() {
         if let Some(h) = hwnd() {
             unsafe {
+                let _ = windows::Win32::UI::Shell::SetWindowSubclass(h, Some(keep_styles), 0x4B4F4E, 0);
                 let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
-                SetWindowLongPtrW(h, GWL_EXSTYLE, ex | (WS_EX_TOOLWINDOW.0 as isize) | (WS_EX_NOACTIVATE.0 as isize));
+                SetWindowLongPtrW(h, GWL_EXSTYLE, ex); // passa por keep_styles
                 let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             }
         }
@@ -297,10 +426,17 @@ mod imp {
     pub fn set_focusable(on: bool) {
         if let Some(h) = hwnd() {
             unsafe {
-                let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
-                let na = WS_EX_NOACTIVATE.0 as isize;
-                SetWindowLongPtrW(h, GWL_EXSTYLE, if on { ex & !na } else { ex | na });
-                if on { let _ = SetForegroundWindow(h); }
+                FOCUSABLE.store(on, std::sync::atomic::Ordering::Relaxed);
+                SetWindowLongPtrW(h, GWL_EXSTYLE, wanted_ex(GetWindowLongPtrW(h, GWL_EXSTYLE) as u32) as i32 as isize);
+                // ao fechar, devolve o foco ao programa em que você estava
+                static PREV: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+                use std::sync::atomic::Ordering::Relaxed;
+                let fg = GetForegroundWindow();
+                if on { if fg != h { PREV.store(fg.0 as isize, Relaxed); } let _ = SetForegroundWindow(h); }
+                else {
+                    let prev = HWND(PREV.swap(0, Relaxed) as *mut _);
+                    if fg == h && !prev.0.is_null() && IsWindow(Some(prev)).as_bool() { let _ = SetForegroundWindow(prev); }
+                }
             }
         }
     }
@@ -325,6 +461,18 @@ mod imp {
     pub fn exclude_from_capture(_on: bool) {}
     pub fn foreground_state() -> (bool, bool) { (false, std::env::var("KON_MAX").is_ok()) }
     pub fn set_visible(_on: bool) {}
+    pub fn show_async() {}
+    pub fn poke() {}
+    pub fn exit_now() -> ! { std::process::exit(0) }
+    pub fn raise_window(_title: &str) -> bool { true }
+    pub fn is_visible() -> bool { true }
+    pub fn window_origin() -> Option<(i32, i32)> { Some((190, 0)) }
+    pub fn reduced_motion() -> bool { std::env::var("KON_CALM").is_ok() }
+    pub fn wallpaper() -> Option<crate::glass::Wall> { std::env::var("KON_WALL").ok().map(|path| crate::glass::Wall { path, w: 1200, h: 700, mode: 4, ..Default::default() }) }
+    pub fn mouse_down() -> bool { false }
+    pub fn clip_seq() -> u32 { 0 }
+    pub fn clip_private() -> bool { false }
+    pub fn desktop_dir() -> Option<std::path::PathBuf> { None }
     pub fn set_autostart(_on: bool) -> bool { false }
     pub fn master_volume() -> Option<(u32, bool)> { None }
     pub fn capture_screen() -> Option<(u32, u32, Vec<u8>, i32, i32)> {
@@ -354,6 +502,6 @@ pub fn log(msg: &str) {
     let p = d.join("kon.log");
     if std::fs::metadata(&p).map_or(false, |m| m.len() > 300_000) { let _ = std::fs::rename(&p, d.join("kon.old.log")); }
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&p) {
-        let _ = writeln!(f, "{} {}", chrono::Local::now().format("%H:%M:%S%.3f"), msg);
+        let _ = writeln!(f, "{} {}", chrono::Local::now().format("%d/%m %H:%M:%S%.3f"), msg);
     }
 }

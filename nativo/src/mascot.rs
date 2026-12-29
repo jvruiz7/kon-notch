@@ -26,132 +26,177 @@ fn tint(m: Mood) -> Color32 {
     match m { Mood::Attention => hex(0xFFF1DC), Mood::Done => hex(0xE3F7EE), Mood::Music => hex(0xFFEAF3), Mood::Calm => hex(0xF1EEFF), Mood::Sleep => hex(0xEEF0F6), Mood::Listening => hex(0xFFECEC), _ => Color32::WHITE }
 }
 
-/// Mesma piscada do Kon atual: 140 ms a cada ~4,2 s (5,5 s no modo calmo). `blink` vem do relógio do app.
-/// `size`: 1 → tofu de 26×21 px. `t`: segundos desde o início (para os movimentos).
-pub fn draw(p: &egui::Painter, center: Pos2, size: f32, mood: Mood, outfit: Outfit, blink: bool, t: f32, a: f32) {
+/* ───────── personagem, cor e olhos (Ajustes → Mascote) ───────── */
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Eyes { Classic, Shiny, Big }
+pub const EYES: [(Eyes, &str, &str); 3] = [(Eyes::Classic, "classico", "Clássico"), (Eyes::Shiny, "brilho", "Brilhante"), (Eyes::Big, "grande", "Curioso")];
+/// "auto" é o branco natural do Tofu.
+pub const COLORS: [(&str, &str, u32); 8] = [("auto", "Natural", 0), ("branco", "Branco", 0xFFFFFF), ("laranja", "Laranja", 0xFF9A4D), ("amarelo", "Amarelo", 0xFFD35C), ("menta", "Menta", 0x8FE3C0), ("azul", "Azul", 0x8CC8FF), ("lilas", "Lilás", 0xC3B1FF), ("rosa", "Rosa", 0xFFB0CF)];
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Style { pub color: Option<u32>, pub eyes: Eyes }
+impl Style {
+    pub fn from_ids(color: &str, eyes: &str) -> Style {
+        Style { color: COLORS.iter().find(|c| c.0 == color && c.0 != "auto").map(|c| c.2), eyes: EYES.iter().find(|e| e.1 == eyes).map_or(Eyes::Classic, |e| e.0) }
+    }
+}
+
+/// Postura do momento: para onde olha (−1..1), piscada (0 aberto, 1 fechado), amassado (− estica, + achata) e pulo (0..1).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Pose { pub look: egui::Vec2, pub blink: f32, pub squash: f32, pub hop: f32 }
+
+fn mix(a: Color32, b: Color32, t: f32) -> Color32 { let l = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8; Color32::from_rgb(l(a.r(), b.r()), l(a.g(), b.g()), l(a.b(), b.b())) }
+
+/// Contorno com 1 px de transição para transparente (bordas lisas): devolve os anéis de dentro e de fora.
+pub fn feather(p: &egui::Painter, pts: &[Pos2]) -> (Vec<Pos2>, Vec<Pos2>) {
+    let half = 0.55 / p.ctx().pixels_per_point();
+    let n = pts.len();
+    let area: f32 = (0..n).map(|i| { let (a, b) = (pts[i], pts[(i + 1) % n]); a.x * b.y - b.x * a.y }).sum();
+    let sg = if area >= 0.0 { 1.0 } else { -1.0 };
+    let nor = |a: Pos2, b: Pos2| { let d = b - a; let l = d.length(); if l < 1e-4 { egui::Vec2::ZERO } else { vec2(d.y / l, -d.x / l) * sg } };
+    let (mut i_, mut o_) = (Vec::with_capacity(n), Vec::with_capacity(n));
+    for i in 0..n {
+        let v = nor(pts[(i + n - 1) % n], pts[i]) + nor(pts[i], pts[(i + 1) % n]);
+        let l = v.length(); let v = if l < 1e-3 { egui::Vec2::ZERO } else { v / l };
+        i_.push(pts[i] - v * half); o_.push(pts[i] + v * half);
+    }
+    (i_, o_)
+}
+fn skirt(mesh: &mut egui::Mesh, inner: &[Pos2], outer: &[Pos2], col: &impl Fn(Pos2) -> Color32) {
+    let k = mesh.vertices.len() as u32; let n = inner.len() as u32;
+    for i in 0..inner.len() { mesh.colored_vertex(inner[i], col(inner[i])); mesh.colored_vertex(outer[i], Color32::TRANSPARENT); }
+    for i in 0..n { let (a, b) = (k + 2 * i, k + 2 * ((i + 1) % n)); mesh.add_triangle(a, a + 1, b); mesh.add_triangle(a + 1, b + 1, b); }
+}
+/// Forma cheia com degradê vertical e borda lisa.
+pub fn blob(p: &egui::Painter, pts: &[Pos2], center: Pos2, col: impl Fn(Pos2) -> Color32) {
+    let (inn, out) = feather(p, pts);
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(center, col(center));
+    for q in &inn { mesh.colored_vertex(*q, col(*q)); }
+    let n = inn.len() as u32;
+    for i in 0..n { mesh.add_triangle(0, 1 + i, 1 + (i + 1) % n); }
+    skirt(&mut mesh, &inn, &out, &col);
+    p.add(Shape::mesh(mesh));
+}
+
+/// `size`: 1 → corpo de 26×21 px. `t`: segundos desde o início (para os movimentos).
+pub fn draw(p: &egui::Painter, center: Pos2, size: f32, mood: Mood, outfit: Outfit, st: Style, pose: Pose, t: f32, a: f32) {
+    use std::f32::consts::TAU;
     let s = size * 5.0;
     let (w, h) = (5.2 * s, 4.2 * s);
-    // movimentos (iguais aos do framer-motion do original)
     let mut c = center;
     let mut rot = 0.0f32;
     let mut sc = 1.0f32;
     match mood {
-        Mood::Working => rot = (t * std::f32::consts::TAU / 2.2).sin() * 6f32.to_radians(),
-        Mood::Attention => { let k = (t % 2.1) / 0.5; if k < 1.0 { c.x += (k * std::f32::consts::TAU * 2.0).sin() * 1.2; } }
-        Mood::Error => rot = (t * std::f32::consts::TAU / 0.8).sin() * 3f32.to_radians(),
-        Mood::Listening => sc = 1.0 + 0.05 * (t * std::f32::consts::TAU / 1.1).sin().abs(),
+        Mood::Working => rot = (t * TAU / 2.2).sin() * 6f32.to_radians(),
+        Mood::Music => { rot = (t * TAU / 1.2).sin() * 4f32.to_radians(); c.y -= (t * TAU / 0.6).sin().abs() * 0.18 * s; }
+        Mood::Attention => { let k = (t % 2.1) / 0.5; if k < 1.0 { c.x += (k * TAU * 2.0).sin() * 1.2; } }
+        Mood::Error => rot = (t * TAU / 0.8).sin() * 3f32.to_radians(),
+        Mood::Sleep => sc = 1.0 + 0.02 * (t * TAU / 4.0).sin(),
+        Mood::Listening => sc = 1.0 + 0.05 * (t * TAU / 1.1).sin().abs(),
         _ => {}
     }
-    let wear = if size >= 0.6 && mood != Mood::Eating { outfit } else { Outfit::None };
-    let body = Rect::from_center_size(c, vec2(w * sc, h * sc));
-    // roupas que ficam atrás? (no original todas ficam na frente; desenhamos depois do corpo)
-    let mut shapes: Vec<Shape> = vec![];
-    if rot.abs() < 0.0001 {
-        shapes.push(Shape::rect_filled(body, CornerRadius::same((1.55 * s * sc) as u8), fade(tint(mood), a)));
-    } else {
-        shapes.push(rotated_rr(body, 1.55 * s * sc, rot, fade(tint(mood), a)));
-    }
-    // sombra interna leve na base
-    let base = Rect::from_min_max(pos2(body.left() + 1.55 * s * 0.6, body.bottom() - 1.0 * s), pos2(body.right() - 1.55 * s * 0.6, body.bottom() - 0.15 * s));
-    let _ = base;
-    // olhos
-    let es = size * 1.25;
-    let gap = 5.2 * es;
-    let rotp = |pt: Pos2| -> Pos2 { if rot == 0.0 { pt } else { let d = pt - c; let (sn, cs) = rot.sin_cos(); pos2(c.x + d.x * cs - d.y * sn, c.y + d.x * sn + d.y * cs) } };
+    c.y -= pose.hop * 1.5 * s;
+    // o corpo acompanha de leve o olhar
+    c += egui::vec2(pose.look.x * 0.16 * s, pose.look.y * 0.08 * s);
+    let (kx, ky) = ((1.0 + pose.squash * 0.55) * sc, (1.0 - pose.squash) * sc);
+    let foot = c.y + h / 2.0;
+    // do quadro do personagem (unidades de `s`, origem no centro) para a tela: amassa a partir do pé e depois gira
+    let (sn, cs) = rot.sin_cos();
+    let m = |x: f32, y: f32| -> Pos2 {
+        let q = pos2(c.x + x * s * kx, foot + (y * s - h / 2.0) * ky);
+        let d = q - c; pos2(c.x + d.x * cs - d.y * sn, c.y + d.x * sn + d.y * cs)
+    };
+    let base = { let b = hex(st.color.unwrap_or(0xFFFFFF)); let tn = tint(mood); if b == Color32::WHITE { tn } else { mix(b, tn, 0.12) } };
+    let (top, bot) = (mix(base, Color32::WHITE, 0.35), if st.color.is_none_or(|c| c == 0xFFFFFF) { mix(base, hex(0xB9BEDA), 0.82) } else { mix(base, Color32::BLACK, 0.2) });
+    let shade = |q: Pos2| fade(mix(top, bot, ((q.y - (foot - h * ky)) / (h * ky)).clamp(0.0, 1.0).powf(1.35)), a);
+    let rr = |hw: f32, y0: f32, y1: f32, r: f32| -> Vec<Pos2> {
+        let mut v = vec![];
+        for (cx, cy, st) in [(hw - r, y1 - r, 0.0f32), (-hw + r, y1 - r, 90.0), (-hw + r, y0 + r, 180.0), (hw - r, y0 + r, 270.0)] { for i in 0..=10 { let an = (st + i as f32 * 9.0).to_radians(); v.push(m(cx + r * an.cos(), cy + r * an.sin())); } }
+        v
+    };
     let ink = fade(INK, a);
+    blob(p, &rr(2.6, -2.1, 2.1, 1.84), c, shade);
+    // brilho de vidro no alto (só aparece quando ele está grande)
+    if size >= 1.6 && mood != Mood::Eating { let v: Vec<Pos2> = (0..24).map(|i| { let an = i as f32 / 24.0 * TAU; m(-0.95 + 0.9 * an.cos(), -1.68 + 0.17 * an.sin()) }).collect(); blob(p, &v, m(-0.95, -1.68), |_| fade(Color32::from_white_alpha(210), a)); }
+    // ── olhos ──
+    let e = 1.25 / 5.0; // unidades do desenho original dos olhos
+    let gap = 5.2 * e * match st.eyes { Eyes::Big => 0.72, _ => 1.0 };
+    let (lx, ly) = (pose.look.x * 0.62, pose.look.y * 0.5);
+    let ey = 0.05;
     match mood {
-        Mood::Done | Mood::Music | Mood::Eating | Mood::Sleep => {
+        Mood::Done | Mood::Music | Mood::Sleep => {
             let down = mood == Mood::Sleep;
-            let (aw, ah) = (4.6 * es, 3.0 * es);
+            let (aw, ah) = (4.6 * e, 3.0 * e);
             for k in [-1.0f32, 1.0] {
-                let cx = c.x + k * (gap / 2.0 + aw / 2.0);
-                let y0 = c.y - ah / 2.0 + if mood == Mood::Eating { 1.1 * s / 2.0 } else { 0.0 };
-                // caminho do SVG: M1 5 Q4.5 0 8 5 (ou M1 1 Q4.5 6 8 1), num quadro 9×6
-                let (p0, ctl, p1) = if down { ((1.0, 1.0), (4.5, 6.0), (8.0, 1.0)) } else { ((1.0, 5.0), (4.5, 0.0), (8.0, 5.0)) };
-                let map = |(x, y): (f32, f32)| pos2(cx - aw / 2.0 + x / 9.0 * aw, y0 + y / 6.0 * ah);
-                let pts: Vec<Pos2> = quad(map(p0), map(ctl), map(p1), 10).into_iter().map(rotp).collect();
-                shapes.push(Shape::line(pts, Stroke::new(1.9 / 9.0 * aw, ink)));
+                let cx = k * (gap / 2.0 + aw / 2.0) + lx * 0.5;
+                let y0 = ey - ah / 2.0 + ly * 0.4;
+                let (p0, ct, p1) = if down { ((1.0, 1.0), (4.5, 6.0), (8.0, 1.0)) } else { ((1.0, 5.0), (4.5, 0.0), (8.0, 5.0)) };
+                let q = |(x, y): (f32, f32)| m(cx - aw / 2.0 + x / 9.0 * aw, y0 + y / 6.0 * ah);
+                p.add(Shape::line(quad(q(p0), q(ct), q(p1), 12), Stroke::new(1.9 / 9.0 * aw * s, ink)));
+                for z in [q(p0), q(p1)] { p.circle_filled(z, 0.95 / 9.0 * aw * s, ink); }
             }
         }
         Mood::Error => {
-            let d = 4.4 * es;
+            let d = 4.4 * e;
             for k in [-1.0f32, 1.0] {
-                let cc = rotp(pos2(c.x + k * (gap / 2.0 + d / 2.0), c.y));
-                let st = t * std::f32::consts::TAU / 1.2;
-                let pts: Vec<Pos2> = (0..=20).map(|i| { let an = st + i as f32 / 20.0 * std::f32::consts::TAU * 0.75; pos2(cc.x + d / 2.0 * 0.82 * an.cos(), cc.y + d / 2.0 * 0.82 * an.sin()) }).collect();
-                shapes.push(Shape::line(pts, Stroke::new((0.75 * s).max(1.2) * 0.9, ink)));
+                let cc = m(k * (gap / 2.0 + d / 2.0), ey);
+                let r = d / 2.0 * 0.82 * s; let sa = t * TAU / 1.2;
+                p.add(Shape::line((0..=20).map(|i| { let an = sa + i as f32 / 20.0 * TAU * 0.75; pos2(cc.x + r * an.cos(), cc.y + r * an.sin()) }).collect(), Stroke::new((0.75 * s).max(1.2) * 0.9, ink)));
             }
-            for k in [-1.0f32, 1.0] {
-                let ch = Rect::from_center_size(pos2(c.x + k * (w / 2.0 - 0.75 * s - 0.75 * s), body.bottom() - 0.9 * s - 0.375 * s), vec2(1.5 * s, 0.75 * s));
-                shapes.push(Shape::rect_filled(ch, CornerRadius::same(255), fade(hex(0xF4C0D1), a)));
-            }
+            cheeks(p, &m, s, a);
         }
         _ => {
-            let eh = match mood { Mood::Calm => 1.6, Mood::Attention => 3.8, _ => 3.3 } * es;
-            let ew = if mood == Mood::Attention { 3.1 } else { 2.8 } * es;
-            let shift = if matches!(mood, Mood::Working | Mood::Listening) { (t * std::f32::consts::TAU / 1.8).sin() * 0.9 * es } else { 0.0 };
-            let eh = if blink { eh * 0.12 } else { eh };
+            let (mut ew, mut eh) = (if mood == Mood::Calm { 3.9 } else if mood == Mood::Attention { 3.7 } else { 3.3 } * e, match mood { Mood::Calm => 1.6, Mood::Attention => 4.4, _ => 3.9 } * e);
+            if st.eyes != Eyes::Classic { let k = if st.eyes == Eyes::Big { 1.75 } else { 1.35 }; ew *= k; eh = if mood == Mood::Calm { eh * 1.2 } else { ew.max(eh * k * 0.9) }; }
+            let shift = if matches!(mood, Mood::Working | Mood::Listening) { (t * TAU / 1.8).sin() * 0.9 * e } else { 0.0 };
+            let open = (1.0 - pose.blink).clamp(0.08, 1.0);
             for k in [-1.0f32, 1.0] {
-                let ec = rotp(pos2(c.x + shift + k * (gap / 2.0 + ew / 2.0), c.y));
-                shapes.push(Shape::rect_filled(Rect::from_center_size(ec, vec2(ew, eh.max(0.6))), CornerRadius::same(255), ink));
+                let (cx, cy) = (k * (gap / 2.0 + ew / 2.0) + shift + lx, ey + ly + if mood == Mood::Eating { 0.55 } else { 0.0 });
+                let (hw, hh) = (ew / 2.0, (eh * open).max(0.12) / 2.0);
+                let r = hw.min(hh);
+                let mut v = vec![];
+                for (x, y, st) in [(cx + hw - r, cy + hh - r, 0.0f32), (cx - hw + r, cy + hh - r, 90.0), (cx - hw + r, cy - hh + r, 180.0), (cx + hw - r, cy - hh + r, 270.0)] { for i in 0..=6 { let an = (st + i as f32 * 15.0).to_radians(); v.push(m(x + r * an.cos(), y + r * an.sin())); } }
+                blob(p, &v, m(cx, cy), |_| ink);
+                // reflexo que fica parado enquanto o olho anda: dá profundidade
+                if open > 0.55 && mood != Mood::Calm && size > 0.7 { p.circle_filled(m(cx - hw * 0.28 - lx * 0.15, cy - hh * 0.38), ew * 0.17 * s, fade(Color32::WHITE, a)); if st.eyes != Eyes::Classic && size > 1.3 { p.circle_filled(m(cx + hw * 0.32, cy + hh * 0.4), ew * 0.08 * s, fade(Color32::from_white_alpha(170), a)); } }
             }
+            if st.eyes == Eyes::Big { cheeks(p, &m, s, a * 0.8); }
         }
     }
     if mood == Mood::Eating {
-        let m = Rect::from_min_max(pos2(body.left() + 0.9 * s, body.top() + 0.55 * s), pos2(body.right() - 0.9 * s, body.top() + 0.55 * s + (0.6 + 0.4 * (t * std::f32::consts::TAU / 0.9).sin().abs()) * s));
-        shapes.push(Shape::rect_filled(m, CornerRadius::same(255), ink));
+        // boca aberta no alto e, quando ele está grande, a folha descendo para dentro
+        let hh = 0.36 + 0.1 * (t * TAU / 0.9).sin().abs();
+        let v: Vec<Pos2> = (0..36).map(|i| { let an = i as f32 / 36.0 * TAU; m(1.45 * an.cos(), -1.42 + hh * an.sin()) }).collect();
+        blob(p, &v, m(0.0, -1.42), |_| ink);
+        if size >= 1.2 {
+            let k = (t / 1.5).fract(); let y = -3.4 + 2.6 * k * k;
+            let lip = m(0.0, -1.42 + hh * 0.35).y;
+            let pc = p.with_clip_rect(p.clip_rect().with_max_y(lip));
+            let sheet = Rect::from_min_max(m(-0.62, y), m(0.62, y + 1.6));
+            pc.rect_filled(sheet, CornerRadius::same((0.16 * s) as u8), fade(hex(0x9DB4FF), a * (k * 6.0).min(1.0)));
+            for l in 0..3 { let ly = sheet.top() + (0.4 + l as f32 * 0.34) * s; pc.line_segment([pos2(sheet.left() + 0.25 * s, ly), pos2(sheet.right() - if l == 2 { 0.55 } else { 0.25 } * s, ly)], Stroke::new(0.12 * s, fade(hex(0x4A5BA8), a))); }
+        }
     }
-    for sh in shapes { p.add(sh); }
-    if wear != Outfit::None { draw_outfit(p, body.min, s, wear, a); }
+    let wear = if size >= 0.6 && mood != Mood::Eating { outfit } else { Outfit::None };
+    if wear != Outfit::None { draw_outfit(p, pos2(c.x - w / 2.0, foot - h * ky), s, wear, a); }
     if mood == Mood::Sleep && size >= 0.9 {
         let k = (t % 2.4) / 2.4;
         let op = if k < 0.5 { k * 2.0 } else { (1.0 - k) * 2.0 };
-        p.text(pos2(body.right() + 1.6 * s - 1.0 * s, body.top() - 1.6 * s + 1.0 * s + (0.6 - 1.6 * k) * s), egui::Align2::CENTER_CENTER, "z",
+        p.text(pos2(c.x + w / 2.0 + 0.6 * s, c.y - h / 2.0 + (0.0 - 1.6 * k) * s), egui::Align2::CENTER_CENTER, "z",
             egui::FontId::new(2.0 * s, egui::FontFamily::Name("bold".into())), fade(Color32::from_rgb(199, 210, 254), a * op));
     }
-    badge(p, body.min, es, mood, t, a);
+}
+fn cheeks(p: &egui::Painter, m: &impl Fn(f32, f32) -> Pos2, s: f32, a: f32) {
+    for k in [-1.0f32, 1.0] { let v: Vec<Pos2> = (0..18).map(|i| { let an = i as f32 / 18.0 * std::f32::consts::TAU; m(k * 1.75 + 0.42 * an.cos(), 0.85 + 0.22 * an.sin()) }).collect(); blob(p, &v, m(k * 1.75, 0.85), |_| fade(hex(0xF7AFC6), a * 0.85)); }
+    let _ = s;
 }
 
 /// Pede quadros enquanto o mascote anima (para não repintar à toa quando ele está parado).
-pub fn animates(m: Mood) -> bool { matches!(m, Mood::Working | Mood::Attention | Mood::Error | Mood::Listening | Mood::Eating | Mood::Sleep) }
-
-fn badge(p: &egui::Painter, tl: Pos2, es: f32, mood: Mood, t: f32, a: f32) {
-    let (bg, fg, glyph) = match mood {
-        Mood::Working => (hex(0x378ADD), Color32::WHITE, "dots"), Mood::Attention => (hex(0xEF9F27), hex(0x412402), "!"),
-        Mood::Done => (hex(0x1D9E75), Color32::WHITE, "check"), Mood::Error => (hex(0x7F77DD), Color32::WHITE, "x"),
-        Mood::Music => (hex(0xD4537E), Color32::WHITE, "note"), Mood::Listening => (hex(0xE24B4A), Color32::WHITE, "rec"),
-        _ => return,
-    };
-    if es / 1.25 < 0.9 { return; }
-    let d = 7.0 * es;
-    let c = pos2(tl.x - 2.2 * es + d / 2.0, tl.y - 2.2 * es + d / 2.0);
-    let bw = (0.9 * es).max(1.5);
-    p.circle_filled(c, d / 2.0, fade(Color32::BLACK, a));
-    p.circle_filled(c, d / 2.0 - bw, fade(bg, a));
-    let fg = fade(fg, a);
-    match glyph {
-        "dots" => { let op = 0.35 + 0.65 * (t * std::f32::consts::TAU).sin().abs(); for k in [-1.0f32, 0.0, 1.0] { p.circle_filled(pos2(c.x + k * 1.2 * es, c.y), 0.42 * es, fade(fg, op)); } }
-        "check" => { let u = 4.0 * es / 10.0; let o = pos2(c.x - 2.0 * es, c.y - 2.0 * es); p.add(Shape::line(vec![pos2(o.x + 2.0 * u, o.y + 5.2 * u), pos2(o.x + 4.2 * u, o.y + 7.4 * u), pos2(o.x + 8.0 * u, o.y + 3.0 * u)], Stroke::new(2.0 * u, fg))); }
-        "x" => { let u = 3.6 * es / 10.0; let o = pos2(c.x - 1.8 * es, c.y - 1.8 * es); p.line_segment([pos2(o.x + 2.5 * u, o.y + 2.5 * u), pos2(o.x + 7.5 * u, o.y + 7.5 * u)], Stroke::new(2.0 * u, fg)); p.line_segment([pos2(o.x + 7.5 * u, o.y + 2.5 * u), pos2(o.x + 2.5 * u, o.y + 7.5 * u)], Stroke::new(2.0 * u, fg)); }
-        "note" => { p.text(c, egui::Align2::CENTER_CENTER, "♪", egui::FontId::new(4.4 * es, egui::FontFamily::Name("bold".into())), fg); }
-        "rec" => { let op = 0.3 + 0.7 * (t * std::f32::consts::TAU / 0.9).cos().abs(); p.circle_filled(c, 1.3 * es, fade(Color32::WHITE, op * a)); }
-        g => { p.text(c, egui::Align2::CENTER_CENTER, g, egui::FontId::new(4.4 * es, egui::FontFamily::Name("bold".into())), fg); }
-    }
-}
+pub fn animates(m: Mood) -> bool { matches!(m, Mood::Working | Mood::Attention | Mood::Error | Mood::Listening | Mood::Eating | Mood::Sleep | Mood::Music) }
 
 fn quad(a: Pos2, c: Pos2, b: Pos2, n: usize) -> Vec<Pos2> {
     (0..=n).map(|i| { let t = i as f32 / n as f32; let u = 1.0 - t; pos2(u * u * a.x + 2.0 * u * t * c.x + t * t * b.x, u * u * a.y + 2.0 * u * t * c.y + t * t * b.y) }).collect()
-}
-
-fn rotated_rr(r: Rect, rad: f32, ang: f32, col: Color32) -> Shape {
-    let c = r.center();
-    let mut pts = vec![];
-    for (cx, cy, st) in [(r.right() - rad, r.bottom() - rad, 0.0f32), (r.left() + rad, r.bottom() - rad, 90.0), (r.left() + rad, r.top() + rad, 180.0), (r.right() - rad, r.top() + rad, 270.0)] {
-        for i in 0..=6 { let a = (st + i as f32 * 15.0).to_radians(); pts.push(pos2(cx + rad * a.cos(), cy + rad * a.sin())); }
-    }
-    let (sn, cs) = ang.sin_cos();
-    let pts = pts.into_iter().map(|p| { let d = p - c; pos2(c.x + d.x * cs - d.y * sn, c.y + d.x * sn + d.y * cs) }).collect();
-    Shape::convex_polygon(pts, col, Stroke::NONE)
 }
 
 /// Polígono simples (côncavo ou não) preenchido por "ear clipping".
@@ -183,6 +228,8 @@ fn fill_poly(p: &egui::Painter, pts: &[Pos2], col: Color32) {
         if !cut { break; }
     }
     if idx.len() == 3 { mesh.add_triangle(idx[0] as u32, idx[1] as u32, idx[2] as u32); }
+    let (_, out) = feather(p, pts);
+    skirt(&mut mesh, pts, &out, &|_| col);
     p.add(Shape::mesh(mesh));
 }
 
