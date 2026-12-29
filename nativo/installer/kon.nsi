@@ -6,6 +6,7 @@ RequestExecutionLevel user
 ManifestDPIAware true
 
 !include "MUI2.nsh"
+!include "LogicLib.nsh"
 
 !define APP "Kon"
 !define EXE "Kon.exe"
@@ -20,7 +21,9 @@ VIAddVersionKey "ProductName" "Kon"
 VIAddVersionKey "FileDescription" "Instalador do Kon"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "ProductVersion" "${VERSION}"
-VIAddVersionKey "LegalCopyright" "Kon"
+VIAddVersionKey "CompanyName" "jvruiz7"
+VIAddVersionKey "OriginalFilename" "KonSetup.exe"
+VIAddVersionKey "LegalCopyright" "jvruiz7"
 
 !define MUI_ICON "..\assets\icon.ico"
 !define MUI_UNICON "..\assets\icon.ico"
@@ -38,10 +41,23 @@ VIAddVersionKey "LegalCopyright" "Kon"
 !insertmacro MUI_LANGUAGE "PortugueseBR"
 
 !macro CloseKon
-  ; fecha só o Kon desta pasta (o Kon antigo, em Electron, fica em outra pasta e não é tocado aqui)
-  ; (o instalador é 32 bits: Get-Process não enxerga o caminho de processos 64 bits, por isso CIM)
-  nsExec::Exec `"$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "Get-CimInstance Win32_Process -Filter \"Name='Kon.exe'\" | Where-Object { $$_.ExecutablePath -eq '$INSTDIR\${EXE}' } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }"`
-  Sleep 900
+  ; fecha o Kon nativo aberto pela janela dele (título "KonNativo"; o Kon antigo, em Electron, usa outro título e não é tocado)
+  StrCpy $R8 0
+  ${Do}
+    FindWindow $R0 "" "KonNativo"
+    ${If} $R0 = 0
+      ${ExitDo}
+    ${EndIf}
+    System::Call 'user32::GetWindowThreadProcessId(p R0, *i .R1) i'
+    System::Call 'kernel32::OpenProcess(i 0x100001, i 0, i R1) p .R2'
+    ${If} $R2 <> 0
+      System::Call 'kernel32::TerminateProcess(p R2, i 0) i'
+      System::Call 'kernel32::WaitForSingleObject(p R2, i 4000) i'
+      System::Call 'kernel32::CloseHandle(p R2) i'
+    ${EndIf}
+    Sleep 200
+    IntOp $R8 $R8 + 1
+  ${LoopUntil} $R8 >= 5
 !macroend
 
 Section "Kon" SecMain

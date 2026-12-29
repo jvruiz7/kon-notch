@@ -4,13 +4,11 @@
 
 #[cfg(windows)]
 mod imp {
-    use std::os::windows::process::CommandExt;
     use std::path::PathBuf;
     use windows::core::HSTRING;
     use windows::Win32::System::Registry::*;
     use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, IDYES, MB_ICONINFORMATION, MB_ICONQUESTION, MB_OK, MB_YESNO, MB_SETFOREGROUND};
 
-    const NO_WINDOW: u32 = 0x0800_0000;
     const UNINSTALL_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\KonNativo";
 
     pub fn dir() -> PathBuf {
@@ -70,11 +68,33 @@ mod imp {
         }
     }
 
+    /// Atalho no Menu Iniciar, pela própria API do Windows.
     fn make_shortcut() {
-        let ps = format!(
-            "$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{}');$s.TargetPath='{}';$s.WorkingDirectory='{}';$s.Description='Kon';$s.Save()",
-            shortcut().display().to_string().replace('\'', "''"), installed_exe().display().to_string().replace('\'', "''"), dir().display().to_string().replace('\'', "''"));
-        let _ = std::process::Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &ps]).creation_flags(NO_WINDOW).status();
+        use windows::core::Interface;
+        use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
+        use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+        unsafe {
+            let ini = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+            let r: windows::core::Result<()> = (|| {
+                let l: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+                l.SetPath(&HSTRING::from(installed_exe().as_os_str()))?;
+                l.SetWorkingDirectory(&HSTRING::from(dir().as_os_str()))?;
+                l.SetDescription(&HSTRING::from("Kon"))?;
+                l.cast::<IPersistFile>()?.Save(&HSTRING::from(shortcut().as_os_str()), true)
+            })();
+            if let Err(e) = r { crate::platform::log(&format!("atalho: {e}")); }
+            if ini { CoUninitialize(); }
+        }
+    }
+
+    /// Fecha os outros processos que rodam exatamente este arquivo.
+    fn close_running(exe: &str) {
+        use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+        let mut s = System::new();
+        s.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing().with_exe(UpdateKind::Always));
+        for (pid, p) in s.processes() {
+            if pid.as_u32() != std::process::id() && p.exe().is_some_and(|e| same(e, std::path::Path::new(exe))) { p.kill(); }
+        }
     }
 
     /// Instala se este exe não for a cópia instalada. Devolve true quando a cópia instalada já foi aberta (este processo deve sair).
@@ -108,17 +128,19 @@ mod imp {
 
     /// "Desinstalar" (Configurações do Windows ou Kon.exe --uninstall). Os ajustes ficam guardados.
     pub fn uninstall() {
-        if !message("Desinstalar o Kon deste computador?\n\nSeus ajustes ficam guardados caso você instale de novo.", true) { return; }
+        let quiet = std::env::args().any(|a| a == "--quieto");
+        if !quiet && !message("Desinstalar o Kon deste computador?\n\nSeus ajustes ficam guardados caso você instale de novo.", true) { return; }
         crate::platform::set_autostart(false);
         let _ = crate::claude::uninstall_hooks_if_any();
         let _ = std::fs::remove_file(shortcut());
         unsafe { let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(UNINSTALL_KEY)); }
-        let path = installed_exe().display().to_string().replace('\'', "''");
-        let d = dir().display().to_string().replace('\'', "''");
-        // fecha o Kon aberto (só o desta pasta) e apaga a pasta depois que este processo sair
-        let ps = format!("Start-Sleep -Milliseconds 800; Get-Process | Where-Object {{ $_.Path -eq '{path}' }} | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 2; Remove-Item -LiteralPath '{d}' -Recurse -Force -ErrorAction SilentlyContinue");
-        let _ = std::process::Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &ps]).creation_flags(NO_WINDOW).spawn();
-        message("O Kon foi desinstalado.", false);
+        // fecha o Kon aberto (só o desta pasta). Um exe em uso não pode ser apagado, mas pode ser movido:
+        // este aqui vai para a pasta temporária, que o próprio Windows limpa, e a pasta do Kon sai inteira
+        close_running(&installed_exe().display().to_string());
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        if let Ok(me) = std::env::current_exe() { if same(&me, &installed_exe()) { let _ = std::fs::rename(&me, std::env::temp_dir().join(format!("kon-removido-{}.tmp", std::process::id()))); } }
+        let _ = std::fs::remove_dir_all(dir());
+        if !quiet { message("O Kon foi desinstalado.", false); }
     }
 
     /// O Kon antigo (Electron) aberto ao mesmo tempo disputa os atalhos e o topo da tela: oferece fechar
@@ -141,9 +163,7 @@ mod imp {
                 let _ = TerminateProcess(ph, 0);
                 // fecha também os outros processos do Electron dele
                 if !path.is_empty() {
-                    let p = path.replace('\'', "''");
-                    let ps = format!("Get-Process | Where-Object {{ $_.Path -eq '{p}' }} | Stop-Process -Force -ErrorAction SilentlyContinue");
-                    let _ = std::process::Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &ps]).creation_flags(NO_WINDOW).status();
+                    close_running(&path);
                     remove_run_entries_for(&path);
                 }
                 std::thread::sleep(std::time::Duration::from_millis(400));

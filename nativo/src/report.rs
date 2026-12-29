@@ -27,19 +27,11 @@ pub fn make(note: &str, with_shot: bool, settings: &crate::settings::Settings, e
     }
     let desk = crate::platform::desktop_dir().or_else(|| std::env::var_os("USERPROFILE").map(|p| std::path::PathBuf::from(p).join("Desktop"))).filter(|p| p.is_dir()).unwrap_or_else(std::env::temp_dir);
     let zip = desk.join(format!("Kon-relatorio-{stamp}.zip"));
-    let ok = std::process::Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &format!("Compress-Archive -Path '{}\\*' -DestinationPath '{}' -Force", dir.display().to_string().replace('\'', "''"), zip.display().to_string().replace('\'', "''"))])
-        .creation_flags_no_window().status().map(|s| s.success()).unwrap_or(false);
+    let mut list: Vec<_> = std::fs::read_dir(&dir).map(|r| r.flatten().map(|e| e.path()).collect()).unwrap_or_default(); list.sort();
+    let ok = crate::zipar::zip(&list, &zip).is_ok();
     let _ = std::fs::remove_dir_all(&dir);
     let body = format!("**O que aconteceu:**\n{}\n\n**Versão:** Kon nativo {}\n\n(Arraste aqui o arquivo {} que está na sua Área de Trabalho.)", note, env!("CARGO_PKG_VERSION"), zip.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default());
     let enc = |s: &str| s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect::<String>();
     let url = format!("https://github.com/jvruiz7/kon-notch/issues/new?title={}&body={}", enc(&format!("Problema no Kon nativo {}", env!("CARGO_PKG_VERSION"))), enc(&body));
     Ok((url, if ok { Some(zip) } else { None }))
-}
-
-trait NoWindow { fn creation_flags_no_window(&mut self) -> &mut Self; }
-impl NoWindow for std::process::Command {
-    fn creation_flags_no_window(&mut self) -> &mut Self {
-        #[cfg(windows)] { use std::os::windows::process::CommandExt; self.creation_flags(0x0800_0000); }
-        self
-    }
 }

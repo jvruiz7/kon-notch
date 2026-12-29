@@ -89,6 +89,14 @@ jobs:
           Set-Content $cfg '{"model":"x","hooks":{"Stop":[{"hooks":[{"type":"command","command":"meu"},{"type":"http","url":"http://127.0.0.1:47321/claude","timeout":2}]}]}}'
           Start-Process installer\KonSetup.exe -ArgumentList '/S' -Wait
           if (-not (Test-Path "$dir\Kon.exe")) { Write-Host '::error::o instalador não instalou'; exit 1 }
+          # o Kon aberto de verdade: o instalador precisa fechar e trocar
+          Copy-Item mesa\x\x64\*.dll $dir; $env:KON_CI = '1'
+          $p = Start-Process "$dir\Kon.exe" -PassThru; Start-Sleep 8
+          if ($p.HasExited) { Write-Host '::error::o Kon instalado não ficou aberto'; exit 1 }
+          Start-Process installer\KonSetup.exe -ArgumentList '/S' -Wait
+          if (-not $p.HasExited) { Write-Host '::error::o instalador não fechou o Kon aberto'; exit 1 }
+          if (Test-Path "$dir\Kon.old.exe") { Write-Host '::error::o Kon estava em uso ao instalar por cima'; exit 1 }
+          Remove-Item "$dir\*.dll" -Force
           # instalar por cima, com o Kon já instalado
           Start-Process installer\KonSetup.exe -ArgumentList '/S' -Wait
           if (-not (Test-Path "$dir\Kon.exe")) { Write-Host '::error::instalar por cima falhou'; exit 1 }
@@ -98,7 +106,24 @@ jobs:
           if ($t -notmatch 'meu') { Write-Host "::error::a desinstalação apagou um hook que não é do Kon: $t"; exit 1 }
           if (Test-Path "$dir\Kon.exe") { Write-Host '::error::a desinstalação deixou o Kon.exe'; exit 1 }
           if (-not (Test-Path (Join-Path $dados 'tasks.json'))) { Write-Host '::error::a desinstalação apagou os dados sem perguntar'; exit 1 }
+          # Kon.exe sozinho: instala a si mesmo, cria o atalho e sai por completo com --uninstall
+          New-Item -ItemType Directory -Force solto | Out-Null; Copy-Item target\release\kon.exe solto\Kon.exe
+          Start-Process solto\Kon.exe; Start-Sleep 6
+          $lnk = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Kon (nativo).lnk'
+          if (-not (Test-Path $lnk)) { Write-Host '::error::o Kon.exe não criou o atalho'; exit 1 }
+          $alvo = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk).TargetPath
+          if ($alvo -ne "$dir\Kon.exe") { Write-Host "::error::atalho aponta para $alvo"; exit 1 }
+          Get-Process Kon -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
+          Copy-Item mesa\x\x64\*.dll $dir; $p = Start-Process "$dir\Kon.exe" -PassThru; Start-Sleep 6
+          if ($p.HasExited) { Write-Host '::error::o Kon não ficou aberto'; exit 1 }
+          Start-Process "$dir\Kon.exe" -ArgumentList '--uninstall','--quieto' -Wait; Start-Sleep 1
+          if (-not $p.HasExited) { Write-Host '::error::--uninstall não fechou o Kon aberto'; exit 1 }
+          if ((Test-Path "$dir\Kon.exe") -or (Test-Path $lnk)) { Write-Host '::error::--uninstall deixou arquivos'; exit 1 }
           Write-Host 'instala, reinstala e desinstala: certo'
+      - name: Guarda o instalador para conferência (só em revisão)
+        if: startsWith(github.ref, 'refs/heads/revisao-')
+        uses: actions/upload-artifact@v4
+        with: { name: kon-revisao, path: "nativo/installer/KonSetup.exe\nnativo/target/release/kon.exe", retention-days: 5 }
       - name: Publica a versão (o Kon instalado se atualiza sozinho)
         if: github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publicar]')
         shell: pwsh

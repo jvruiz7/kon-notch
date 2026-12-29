@@ -9,6 +9,7 @@ mod clipboard;
 mod glass;
 mod hotkeys;
 mod installer;
+mod zipar;
 mod icons;
 mod inuse;
 mod mascot;

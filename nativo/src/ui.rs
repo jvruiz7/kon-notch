@@ -4525,24 +4525,17 @@ mod tray {
     }
 }
 
-/// "Compactar" da zona de soltar: cria um .zip ao lado do primeiro item (Compress-Archive do Windows).
+/// "Compactar" da zona de soltar: cria um .zip ao lado do primeiro item.
 fn zip_files(paths: Vec<std::path::PathBuf>, out: Arc<Mutex<Option<Result<std::path::PathBuf, String>>>>, ctx: egui::Context) {
     std::thread::spawn(move || {
         let list: Vec<_> = paths.into_iter().filter(|p| p.exists()).collect();
         let r: Result<std::path::PathBuf, String> = (|| {
             let first = list.first().ok_or("Nada para compactar")?;
-            if !cfg!(windows) { return Err("Compactar só funciona no Windows".into()); }
             let dir = first.parent().map(|d| d.to_path_buf()).unwrap_or_default();
             let base = if list.len() == 1 { first.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or("Arquivos".into()) } else { "Arquivos".into() };
             let mut dest = dir.join(format!("{base}.zip"));
             let mut i = 2; while dest.exists() { dest = dir.join(format!("{base} ({i}).zip")); i += 1; }
-            let q = |p: &std::path::Path| format!("'{}'", p.display().to_string().replace('\'', "''"));
-            let cmd = format!("Compress-Archive -LiteralPath {} -DestinationPath {} -CompressionLevel Optimal", list.iter().map(|p| q(p)).collect::<Vec<_>>().join(","), q(&dest));
-            let mut c = std::process::Command::new("powershell");
-            c.args(["-NoProfile", "-NonInteractive", "-Command", &cmd]);
-            #[cfg(windows)] { use std::os::windows::process::CommandExt; c.creation_flags(0x0800_0000); }
-            let o = c.output().map_err(|e| e.to_string())?;
-            if o.status.success() && dest.exists() { Ok(dest) } else { Err(String::from_utf8_lossy(&o.stderr).lines().next().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).unwrap_or("Falhou ao compactar".into())) }
+            crate::zipar::zip(&list, &dest).map(|_| dest).map_err(|e| format!("Falhou ao compactar: {e}"))
         })();
         *out.lock().unwrap() = Some(r);
         ctx.request_repaint();
