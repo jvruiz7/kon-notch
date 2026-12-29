@@ -57,9 +57,10 @@ pub fn want(st: &Shared, title: &str, artist: &str, album: &str, duration: f64, 
     drop(g);
     let st = st.clone(); let album = album.to_string();
     std::thread::spawn(move || {
-        let res = fetch(&t, &a, &album, duration);
+        let (res, online) = fetch(&t, &a, &album, duration);
         let mut g = st.lock().unwrap();
-        g.cache.insert(key.clone(), res.clone());
+        // só guarda "sem letra" quando o site respondeu; sem internet, tenta de novo na próxima vez
+        if online { g.cache.insert(key.clone(), res.clone()); }
         while g.cache.len() > 400 { let k = g.cache.keys().next().cloned().unwrap(); g.cache.remove(&k); }
         let _ = std::fs::write(file(), serde_json::to_string(&g.cache).unwrap_or_default());
         if g.cur.key == key { g.cur = match res { Some((synced, lines)) => Lyrics { key, loading: false, synced, lines }, None => Lyrics { key, ..Default::default() } }; }
@@ -67,20 +68,24 @@ pub fn want(st: &Shared, title: &str, artist: &str, album: &str, duration: f64, 
     });
 }
 
-fn fetch(t: &str, a: &str, album: &str, duration: f64) -> Option<(bool, Vec<(f64, String)>)> {
+fn fetch(t: &str, a: &str, album: &str, duration: f64) -> (Option<(bool, Vec<(f64, String)>)>, bool) {
     let mut req = ureq::get("https://lrclib.net/api/get").query("track_name", t).query("artist_name", a).timeout(std::time::Duration::from_secs(10));
     if !album.is_empty() { req = req.query("album_name", album); }
     if duration > 0.0 { req = req.query("duration", &format!("{}", duration.round())); }
-    let mut r: Option<serde_json::Value> = req.call().ok().and_then(|x| x.into_json().ok());
+    let first = req.call();
+    let mut online = !matches!(first, Err(ureq::Error::Transport(_)));
+    let mut r: Option<serde_json::Value> = first.ok().and_then(|x| x.into_json().ok());
     let has = |v: &serde_json::Value| v["syncedLyrics"].is_string() || v["plainLyrics"].is_string();
     if !r.as_ref().map_or(false, has) {
         let q = if a.is_empty() { ureq::get("https://lrclib.net/api/search").query("q", t) } else { ureq::get("https://lrclib.net/api/search").query("track_name", t).query("artist_name", a) };
-        let arr: Vec<serde_json::Value> = q.timeout(std::time::Duration::from_secs(10)).call().ok().and_then(|x| x.into_json().ok()).unwrap_or_default();
+        let second = q.timeout(std::time::Duration::from_secs(10)).call();
+        online = !matches!(second, Err(ureq::Error::Transport(_)));
+        let arr: Vec<serde_json::Value> = second.ok().and_then(|x| x.into_json().ok()).unwrap_or_default();
         r = arr.iter().find(|x| x["syncedLyrics"].is_string()).or_else(|| arr.iter().find(|x| x["plainLyrics"].is_string())).cloned();
     }
-    let r = r?;
-    if let Some(s) = r["syncedLyrics"].as_str() { let l = parse_lrc(s); if !l.is_empty() { return Some((true, l)); } }
-    r["plainLyrics"].as_str().map(|s| (false, s.lines().filter(|l| !l.trim().is_empty()).enumerate().map(|(i, l)| (i as f64, l.to_string())).collect()))
+    let Some(r) = r else { return (None, online) };
+    if let Some(s) = r["syncedLyrics"].as_str() { let l = parse_lrc(s); if !l.is_empty() { return (Some((true, l)), online); } }
+    (r["plainLyrics"].as_str().map(|s| (false, s.lines().filter(|l| !l.trim().is_empty()).enumerate().map(|(i, l)| (i as f64, l.to_string())).collect())), online)
 }
 
 /// Índice da linha atual (a última cujo tempo já passou).

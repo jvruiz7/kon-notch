@@ -43,20 +43,23 @@ const TZ_CAPITAL: &[(&str, &str, f64, f64)] = &[
     ("America/Sao_Paulo", "São Paulo", -23.5505, -46.6333),
 ];
 
-fn locate() -> (String, f64, f64) {
+/// (cidade, lat, lon, se veio da rede: o palpite pelo fuso é refeito quando a internet voltar)
+fn locate() -> (String, f64, f64, bool) {
     let sys_tz = iana_time_zone::get_timezone().unwrap_or_default();
     let ip = ureq::get("https://get.geojs.io/v1/ip/geo.json").timeout(Duration::from_secs(8)).call().ok()
         .and_then(|r| r.into_json::<serde_json::Value>().ok());
+    let d_ok = ip.is_some();
     if let Some(d) = ip {
         let tz = d["timezone"].as_str().unwrap_or("");
         let lat: f64 = d["latitude"].as_str().and_then(|s| s.parse().ok()).unwrap_or(f64::NAN);
         let lon: f64 = d["longitude"].as_str().and_then(|s| s.parse().ok()).unwrap_or(f64::NAN);
         if lat.is_finite() && (tz == sys_tz || !TZ_CAPITAL.iter().any(|c| c.0 == sys_tz)) {
-            return (d["city"].as_str().unwrap_or("Localização atual").to_string(), lat, lon);
+            return (d["city"].as_str().unwrap_or("Localização atual").to_string(), lat, lon, true);
         }
     }
+    let online = d_ok;
     let c = TZ_CAPITAL.iter().find(|c| c.0 == sys_tz).unwrap_or(&TZ_CAPITAL[TZ_CAPITAL.len() - 1]);
-    (c.1.to_string(), c.2, c.3)
+    (c.1.to_string(), c.2, c.3, online)
 }
 
 fn fetch(city: &str, lat: f64, lon: f64) -> Option<Weather> {
@@ -87,10 +90,13 @@ fn fetch(city: &str, lat: f64, lon: f64) -> Option<Weather> {
 }
 
 /// Cidades fixas (mesma lista do Kon atual), além da localização atual.
-pub const BR_CITIES: [(&str, &str, f64, f64, &str); 6] = [
+pub const BR_CITIES: [(&str, &str, f64, f64, &str); 15] = [
     ("porto-velho", "Porto Velho", -8.7612, -63.9004, "America/Porto_Velho"), ("sao-paulo", "São Paulo", -23.5505, -46.6333, "America/Sao_Paulo"),
     ("brasilia", "Brasília", -15.7939, -47.8828, "America/Sao_Paulo"), ("rio", "Rio de Janeiro", -22.9068, -43.1729, "America/Sao_Paulo"),
     ("manaus", "Manaus", -3.119, -60.0217, "America/Manaus"), ("curitiba", "Curitiba", -25.4284, -49.2733, "America/Sao_Paulo"),
+    ("boa-vista", "Boa Vista", 2.8235, -60.6758, "America/Boa_Vista"), ("belem", "Belém", -1.4558, -48.4902, "America/Belem"), ("fortaleza", "Fortaleza", -3.7319, -38.5267, "America/Fortaleza"),
+    ("recife", "Recife", -8.0476, -34.877, "America/Recife"), ("salvador", "Salvador", -12.9777, -38.5016, "America/Bahia"), ("belo-horizonte", "Belo Horizonte", -19.9167, -43.9345, "America/Sao_Paulo"),
+    ("goiania", "Goiânia", -16.6869, -49.2648, "America/Sao_Paulo"), ("florianopolis", "Florianópolis", -27.5954, -48.548, "America/Sao_Paulo"), ("porto-alegre", "Porto Alegre", -30.0346, -51.2177, "America/Sao_Paulo"),
 ];
 
 /// Busca o clima do lugar escolhido (`loc`: "auto" ou o id de uma cidade); troca na hora quando você muda de cidade.
@@ -103,7 +109,7 @@ pub fn start(loc: Arc<Mutex<String>>, repaint: impl Fn() + Send + 'static) -> Ar
             let id = loc.lock().unwrap().clone();
             let (city, lat, lon) = match BR_CITIES.iter().find(|c| c.0 == id) {
                 Some(c) => (c.1.to_string(), c.2, c.3),
-                None => auto.get_or_insert_with(locate).clone(),
+                None => { if auto.is_none() { let l = locate(); let p = (l.0, l.1, l.2); if l.3 { auto = Some(p.clone()); } p } else { auto.clone().unwrap() } }
             };
             let ok = if let Some(mut w) = fetch(&city, lat, lon) { w.loc_id = id.clone(); *s2.lock().unwrap() = Some(w); repaint(); true } else { false };
             // espera 15 min (ou 1 min se falhou), mas acorda na hora se você trocar de cidade

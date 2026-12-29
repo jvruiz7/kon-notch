@@ -82,7 +82,9 @@ pub fn start(active: Arc<std::sync::atomic::AtomicBool>, alerts: Arc<std::sync::
                 drop(g);
                 repaint();
             }
-            std::thread::sleep(std::time::Duration::from_secs(2));
+            // 2 s entre leituras, mas acorda na hora em que você abre a página
+            let was = active.load(std::sync::atomic::Ordering::Relaxed);
+            for _ in 0..10 { std::thread::sleep(std::time::Duration::from_millis(200)); if !was && active.load(std::sync::atomic::Ordering::Relaxed) { break; } }
         }
     });
     st

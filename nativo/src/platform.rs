@@ -29,8 +29,38 @@ mod imp {
     }
 
     fn hwnd() -> Option<HWND> {
-        // a janela do Kon nativo tem o título "KonNativo" (o Kon antigo, em Electron, usa "Kon") e é da nossa classe (winit)
-        unsafe { FindWindowW(None, w!("KonNativo")).ok() }
+        // a janela do Kon nativo tem o título "KonNativo" (o Kon antigo, em Electron, usa "Kon") e é da nossa classe (winit).
+        // Guarda a última encontrada: procurar entre todas as janelas 33 vezes por segundo gastava CPU à toa.
+        static LAST: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+        use std::sync::atomic::Ordering::Relaxed;
+        let c = HWND(LAST.load(Relaxed) as *mut _);
+        if !c.0.is_null() && unsafe { IsWindow(Some(c)) }.as_bool() { return Some(c); }
+        let h = unsafe { FindWindowW(None, w!("KonNativo")).ok() }?;
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(h, Some(&mut pid)); }
+        if pid != std::process::id() { return None; } // ao atualizar, a versão antiga ainda pode estar fechando
+        LAST.store(h.0 as isize, Relaxed);
+        Some(h)
+    }
+    pub fn is_visible() -> bool { hwnd().map_or(true, |h| unsafe { IsWindowVisible(h).as_bool() }) }
+    /// Botão esquerdo do mouse apertado (em qualquer janela).
+    pub fn mouse_down() -> bool { unsafe { (windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(1) as u16 & 0x8000) != 0 } }
+    /// Muda a cada cópia feita no Windows: dá para saber se algo foi copiado sem abrir a área de transferência.
+    pub fn clip_seq() -> u32 { unsafe { windows::Win32::System::DataExchange::GetClipboardSequenceNumber() } }
+    /// Gerenciadores de senha marcam o que copiam para que históricos não guardem.
+    pub fn clip_private() -> bool {
+        use windows::Win32::System::DataExchange::{IsClipboardFormatAvailable, RegisterClipboardFormatW};
+        unsafe { [w!("ExcludeClipboardContentFromMonitorProcessing"), w!("Clipboard Viewer Ignore")].iter().any(|n| { let f = RegisterClipboardFormatW(*n); f != 0 && IsClipboardFormatAvailable(f).is_ok() }) }
+    }
+    /// Área de Trabalho de verdade (com o OneDrive ela sai de C:\Users\você\Desktop).
+    pub fn desktop_dir() -> Option<std::path::PathBuf> {
+        use windows::Win32::UI::Shell::{FOLDERID_Desktop, SHGetKnownFolderPath, KNOWN_FOLDER_FLAG};
+        unsafe {
+            let p = SHGetKnownFolderPath(&FOLDERID_Desktop, KNOWN_FOLDER_FLAG(0), None).ok()?;
+            let s = p.to_string().ok();
+            windows::Win32::System::Com::CoTaskMemFree(Some(p.0 as *const _));
+            s.map(std::path::PathBuf::from).filter(|p| p.is_dir())
+        }
     }
 
     /// Cursor e janela, os dois em pixels físicos (o processo é "per-monitor DPI aware", então não há mistura de escalas).
@@ -159,6 +189,9 @@ mod imp {
 
     /// Esconde/mostra a janela do Kon (tela cheia).
     pub fn set_visible(on: bool) { if let Some(h) = hwnd() { unsafe { let _ = ShowWindow(h, if on { SW_SHOWNOACTIVATE } else { SW_HIDE }); } } }
+    /// Mostra a janela a partir de outra thread. Janela escondida não recebe pedido de desenho no Windows: quem
+    /// a traz de volta precisa estar fora do laço da interface, senão ela nunca mais aparece.
+    pub fn show_async() { if let Some(h) = hwnd() { unsafe { let _ = ShowWindowAsync(h, SW_SHOWNOACTIVATE); } } }
 
     /// Iniciar com o Windows (HKCU\...\Run).
     pub fn set_autostart(on: bool) -> bool {
@@ -300,7 +333,15 @@ mod imp {
                 let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
                 let na = WS_EX_NOACTIVATE.0 as isize;
                 SetWindowLongPtrW(h, GWL_EXSTYLE, if on { ex & !na } else { ex | na });
-                if on { let _ = SetForegroundWindow(h); }
+                // ao fechar, devolve o foco ao programa em que você estava
+                static PREV: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+                use std::sync::atomic::Ordering::Relaxed;
+                let fg = GetForegroundWindow();
+                if on { if fg != h { PREV.store(fg.0 as isize, Relaxed); } let _ = SetForegroundWindow(h); }
+                else {
+                    let prev = HWND(PREV.swap(0, Relaxed) as *mut _);
+                    if fg == h && !prev.0.is_null() && IsWindow(Some(prev)).as_bool() { let _ = SetForegroundWindow(prev); }
+                }
             }
         }
     }
@@ -325,6 +366,12 @@ mod imp {
     pub fn exclude_from_capture(_on: bool) {}
     pub fn foreground_state() -> (bool, bool) { (false, std::env::var("KON_MAX").is_ok()) }
     pub fn set_visible(_on: bool) {}
+    pub fn show_async() {}
+    pub fn is_visible() -> bool { true }
+    pub fn mouse_down() -> bool { false }
+    pub fn clip_seq() -> u32 { 0 }
+    pub fn clip_private() -> bool { false }
+    pub fn desktop_dir() -> Option<std::path::PathBuf> { None }
     pub fn set_autostart(_on: bool) -> bool { false }
     pub fn master_volume() -> Option<(u32, bool)> { None }
     pub fn capture_screen() -> Option<(u32, u32, Vec<u8>, i32, i32)> {
@@ -354,6 +401,6 @@ pub fn log(msg: &str) {
     let p = d.join("kon.log");
     if std::fs::metadata(&p).map_or(false, |m| m.len() > 300_000) { let _ = std::fs::rename(&p, d.join("kon.old.log")); }
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&p) {
-        let _ = writeln!(f, "{} {}", chrono::Local::now().format("%H:%M:%S%.3f"), msg);
+        let _ = writeln!(f, "{} {}", chrono::Local::now().format("%d/%m %H:%M:%S%.3f"), msg);
     }
 }

@@ -90,3 +90,4 @@ pub const PAPERCLIP: char = '\u{e12d}';
 pub const SCAN_TEXT: char = '\u{e538}';
 pub const SPARKLES: char = '\u{e412}';
 pub const ARCHIVE: char = '\u{e041}';
+pub const SMILE: char = '\u{e38c}'; // cat

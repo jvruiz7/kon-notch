@@ -17,6 +17,8 @@ pub fn new() -> Shared { Arc::new(Mutex::new(State::default())) }
 fn ver(s: &str) -> Vec<u32> { s.trim_start_matches(|c: char| !c.is_ascii_digit()).split('.').map(|x| x.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse().unwrap_or(0)).collect() }
 pub fn newer(remote: &str, local: &str) -> bool { ver(remote) > ver(local) }
 
+fn sha256_hex(b: &[u8]) -> String { use sha2::Digest; sha2::Sha256::digest(b).iter().map(|x| format!("{x:02x}")).collect() }
+
 /// Procura uma versão nova (no máximo a cada 4 h, a não ser que `force`) e já baixa.
 pub fn check(st: &Shared, force: bool, repaint: impl Fn() + Send + 'static) {
     {
@@ -40,7 +42,10 @@ pub fn check(st: &Shared, force: bool, repaint: impl Fn() + Send + 'static) {
         let tag = rel["tag_name"].as_str().unwrap_or("").to_string();
         let v = tag.trim_start_matches("nativo-v").to_string();
         if !newer(&v, env!("CARGO_PKG_VERSION")) { set(St::Latest); repaint(); return; }
-        let Some(url) = rel["assets"].as_array().into_iter().flatten().find(|a| a["name"].as_str().map_or(false, |n| n.eq_ignore_ascii_case("Kon.exe"))).and_then(|a| a["browser_download_url"].as_str()).map(String::from)
+        let asset = rel["assets"].as_array().into_iter().flatten().find(|a| a["name"].as_str().map_or(false, |n| n.eq_ignore_ascii_case("Kon.exe")));
+        // o GitHub publica o SHA-256 de cada arquivo: o Kon só aceita o exe se bater
+        let want = asset.and_then(|a| a["digest"].as_str()).and_then(|d| d.strip_prefix("sha256:")).map(|d| d.to_lowercase());
+        let Some(url) = asset.and_then(|a| a["browser_download_url"].as_str()).map(String::from)
             else { set(St::Error("a versão nova não tem o Kon.exe".into())); repaint(); return };
         set(St::Downloading(0)); repaint();
         let dir = crate::platform::data_dir().join("update");
@@ -65,6 +70,7 @@ pub fn check(st: &Shared, force: bool, repaint: impl Fn() + Send + 'static) {
             // confere que é mesmo um executável do Windows antes de aceitar
             let head = std::fs::read(&tmp).map_err(|e| e.to_string())?;
             if head.get(0..2) != Some(b"MZ") { return Err("arquivo baixado inválido".into()); }
+            if let Some(w) = &want { if sha256_hex(&head) != *w { let _ = std::fs::remove_file(&tmp); return Err("o arquivo baixado não confere com o publicado".into()); } }
             std::fs::rename(&tmp, &dest).map_err(|e| e.to_string())
         })();
         let mut g = st.lock().unwrap();
@@ -81,7 +87,11 @@ pub fn install(st: &Shared) -> Result<(), String> {
     let _ = std::fs::remove_file(&old);
     std::fs::rename(&me, &old).map_err(|e| e.to_string())?;
     if let Err(e) = std::fs::copy(&file, &me) { let _ = std::fs::rename(&old, &me); return Err(e.to_string()); }
-    std::process::Command::new(&me).arg("--atualizado").spawn().map_err(|e| e.to_string())?;
+    if let Err(e) = std::process::Command::new(&me).arg("--atualizado").spawn() {
+        // a versão nova não abre (antivírus, arquivo bloqueado): volta para a que estava funcionando
+        let _ = std::fs::remove_file(&me); let _ = std::fs::rename(&old, &me);
+        return Err(e.to_string());
+    }
     Ok(())
 }
 
@@ -92,4 +102,4 @@ pub fn cleanup() {
 }
 
 #[cfg(test)]
-mod t { #[test] fn versoes() { assert!(super::newer("2.0.1", "2.0.0")); assert!(!super::newer("2.0.0", "2.0.0")); assert!(super::newer("2.10.0", "2.9.9")); } }
+mod t { #[test] fn sha() { assert_eq!(super::sha256_hex(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"); } #[test] fn versoes() { assert!(super::newer("2.0.1", "2.0.0")); assert!(!super::newer("2.0.0", "2.0.0")); assert!(super::newer("2.10.0", "2.9.9")); } }

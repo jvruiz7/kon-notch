@@ -24,6 +24,7 @@ fn is_thousands(s: &str) -> bool {
 
 /// "12 + 10% =" → 13,2. Só aceita números e + - × x ÷ / % ( ).
 pub fn calc(input: &str) -> Option<f64> {
+    if input.len() > 200 { return None; }
     let src = input.trim_end().trim_end_matches('=').replace(['×', 'x', 'X'], "*").replace('÷', "/");
     #[derive(Clone, Copy, PartialEq)] enum T { N(f64), Op(char) }
     let mut toks = vec![];
@@ -36,13 +37,13 @@ pub fn calc(input: &str) -> Option<f64> {
             let mut j = i; while j < cs.len() && (cs[j].is_ascii_digit() || cs[j] == '.' || cs[j] == ',') { j += 1; }
             toks.push(T::N(parse_num(&cs[i..j].iter().collect::<String>())?)); i = j; continue;
         }
-        if "+-*/%()".contains(c) { toks.push(T::Op(c)); i += 1; continue; }
+        if "+-*/%()^".contains(c) { toks.push(T::Op(c)); i += 1; continue; }
         return None;
     }
     struct P { t: Vec<T>, p: usize }
     impl P {
         fn peek(&self) -> Option<T> { self.t.get(self.p).copied() }
-        fn post(&mut self, v: f64) -> (f64, bool) { if self.peek() == Some(T::Op('%')) { self.p += 1; (v / 100.0, true) } else { (v, false) } }
+        fn post(&mut self, v: f64) -> (f64, bool) { let v = if self.peek() == Some(T::Op('^')) { self.p += 1; match self.factor() { Some(e) => v.powf(e.0), None => f64::NAN } } else { v }; if self.peek() == Some(T::Op('%')) { self.p += 1; (v / 100.0, true) } else { (v, false) } }
         fn factor(&mut self) -> Option<(f64, bool)> {
             match self.peek()? {
                 T::Op('-') => { self.p += 1; let (v, pc) = self.factor()?; Some((-v, pc)) }
@@ -87,8 +88,8 @@ fn fmt_en(v: f64, dec: usize) -> String {
 /// Só números e operadores, terminando com "=" e com pelo menos um operador.
 pub fn is_math(q: &str) -> bool {
     let t = q.trim_end();
-    t.ends_with('=') && t.chars().all(|c| c.is_ascii_digit() || c.is_whitespace() || ".,+-*×xX÷/%()=".contains(c))
-        && t.trim_end_matches(|c: char| c == '=' || c.is_whitespace()).chars().any(|c| "+-*×xX÷/%".contains(c))
+    t.ends_with('=') && t.chars().all(|c| c.is_ascii_digit() || c.is_whitespace() || ".,+-*×xX÷/%()=^".contains(c))
+        && t.trim_end_matches(|c: char| c == '=' || c.is_whitespace()).chars().any(|c| "+-*×xX÷/%^".contains(c))
 }
 
 /* ───────── unidades ───────── */
@@ -203,13 +204,13 @@ pub fn fmt_cur(v: f64, c: &str) -> String {
 }
 
 #[derive(Default, Clone)]
-pub struct Rates { pub at: i64, pub rates: std::collections::HashMap<String, f64>, pub loading: bool }
+pub struct Rates { pub at: i64, pub rates: std::collections::HashMap<String, f64>, pub loading: bool, pub tried: i64 }
 pub type SharedRates = Arc<Mutex<Rates>>;
 const TTL_MS: i64 = 45 * 60 * 1000;
 pub fn rates_new() -> SharedRates {
     let r: Rates = std::fs::read_to_string(crate::platform::data_dir().join("rates.json")).ok()
         .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-        .map(|v| Rates { at: v["at"].as_i64().unwrap_or(0), rates: v["rates"].as_object().map(|o| o.iter().filter_map(|(k, x)| Some((k.clone(), x.as_f64()?))).collect()).unwrap_or_default(), loading: false })
+        .map(|v| Rates { at: v["at"].as_i64().unwrap_or(0), rates: v["rates"].as_object().map(|o| o.iter().filter_map(|(k, x)| Some((k.clone(), x.as_f64()?))).collect()).unwrap_or_default(), loading: false, tried: 0 })
         .unwrap_or_default();
     Arc::new(Mutex::new(r))
 }
@@ -218,8 +219,8 @@ pub fn rates_stale(r: &Rates) -> bool { chrono::Utc::now().timestamp_millis() - 
 pub fn rates_refresh(st: &SharedRates, repaint: impl Fn() + Send + 'static) {
     {
         let mut g = st.lock().unwrap();
-        if g.loading || chrono::Utc::now().timestamp_millis() - g.at < TTL_MS { return; }
-        g.loading = true;
+        if g.loading || chrono::Utc::now().timestamp_millis() - g.at < TTL_MS || chrono::Utc::now().timestamp_millis() - g.tried < 60_000 { return; }
+        g.loading = true; g.tried = chrono::Utc::now().timestamp_millis(); // sem rede, tenta de novo só depois de 1 min
     }
     let st = st.clone();
     std::thread::spawn(move || {
@@ -231,7 +232,7 @@ pub fn rates_refresh(st: &SharedRates, repaint: impl Fn() + Send + 'static) {
             g.at = chrono::Utc::now().timestamp_millis();
             let d = crate::platform::data_dir(); let _ = std::fs::create_dir_all(&d);
             let _ = std::fs::write(d.join("rates.json"), serde_json::json!({"at": g.at, "rates": g.rates}).to_string());
-        } else if g.at == 0 { g.at = 1; } // sem rede: para de tentar a cada quadro (tenta de novo em 45 min)
+        }
         drop(g); repaint();
     });
 }
@@ -246,7 +247,7 @@ pub fn inline(q: &str, rates: &SharedRates, repaint: impl Fn() + Send + 'static)
         let g = rates.lock().unwrap();
         return Some(Inline::Currency(match (g.rates.get(&from), g.rates.get(&to)) {
             (Some(a), Some(b)) => fmt_cur(v / a * b, &to),
-            _ if g.rates.is_empty() => "carregando…".into(),
+            _ if g.rates.is_empty() => if g.loading { "carregando…".into() } else { "sem conexão".into() },
             _ => "moeda desconhecida".into(),
         }));
     }
@@ -262,7 +263,7 @@ mod tests {
         assert_eq!(calc("200 + 10% =").map(|v| fmt_br(v, 4)), Some("220".into()));
         assert_eq!(calc("12 × 3,5 =").map(|v| fmt_br(v, 4)), Some("42".into()));
         assert_eq!(calc("1.000 / 3 =").map(|v| fmt_br(v, 4)), Some("333,3333".into()));
-        assert_eq!(calc("(2+3)*4="), Some(20.0));
+        assert_eq!(calc("(2+3)*4="), Some(20.0)); assert_eq!(calc("2^3^2="), Some(512.0)); assert_eq!(calc("-2^2="), Some(-4.0)); assert_eq!(calc("3,14*0,15^2=").map(|v| fmt_br(v, 4)), Some("0,0707".into()));
         assert!(is_math("2+2=") && !is_math("2+2") && !is_math("22="));
     }
     #[test]
