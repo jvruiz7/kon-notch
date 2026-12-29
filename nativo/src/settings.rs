@@ -26,7 +26,6 @@ pub struct Settings {
     pub web_search: bool,
     pub gemini_key_enc: String,
     pub anthropic_key_enc: String,
-    pub outfit: String,
     pub accent: String,
     pub glow: f32,
     pub notch_size: String,
@@ -45,6 +44,7 @@ pub struct Settings {
     pub focus_log: Vec<(i64, u32)>,
     pub auto_start: bool,
     pub mascot_color: String,
+    pub mascot_custom: String,
     pub mascot_eyes: String,
     pub eyes_follow: bool,
     pub dnd_saved: Option<i32>,
@@ -54,7 +54,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { open_mode: "hover".into(), approvals: true, focus_minutes: 25, page: "home".into(), clipboard_on: true, water_day: String::new(), water_count: 0, sys_alerts: true, claude_plan: "auto".into(), display: "primary".into(), dnd: false, locked: false, privacy: false, page_order: ["home","files","clip","music","weather","focus","todo","claude","quick","system","water"].iter().map(|s| s.to_string()).collect(), pages_off: vec![], provider: "gemini".into(), gemini_model: "gemini-flash-latest".into(), claude_model: "claude-haiku-5-5".into(), web_search: true, gemini_key_enc: String::new(), anthropic_key_enc: String::new(), outfit: "auto".into(), accent: "aurora".into(), glow: 1.0, notch_size: "normal".into(), hide_fullscreen: true, slim_over_max: true, hide_in_capture: false, sounds_on: true, sound_pack: "retro".into(), sound_vol: 0.6, focus_dnd: true, ics_url: String::new(), onboarded: false, auto_update: true, loc_id: "auto".into(), lyrics_on: true, focus_log: vec![], auto_start: true, mascot_color: "auto".into(), mascot_eyes: "classico".into(), eyes_follow: true, dnd_saved: None, finish: "vidro".into(), rev: 1 }
+        Settings { open_mode: "hover".into(), approvals: true, focus_minutes: 25, page: "home".into(), clipboard_on: true, water_day: String::new(), water_count: 0, sys_alerts: true, claude_plan: "auto".into(), display: "primary".into(), dnd: false, locked: false, privacy: false, page_order: ["home","files","clip","music","weather","focus","todo","claude","quick","system","water"].iter().map(|s| s.to_string()).collect(), pages_off: vec![], provider: "gemini".into(), gemini_model: "gemini-flash-latest".into(), claude_model: "claude-haiku-5-5".into(), web_search: true, gemini_key_enc: String::new(), anthropic_key_enc: String::new(), accent: "aurora".into(), glow: 1.0, notch_size: "normal".into(), hide_fullscreen: true, slim_over_max: true, hide_in_capture: false, sounds_on: true, sound_pack: "retro".into(), sound_vol: 0.6, focus_dnd: true, ics_url: String::new(), onboarded: false, auto_update: true, loc_id: "auto".into(), lyrics_on: true, focus_log: vec![], auto_start: true, mascot_color: "auto".into(), mascot_custom: "#7C5CFF".into(), mascot_eyes: "classico".into(), eyes_follow: true, dnd_saved: None, finish: "vidro".into(), rev: 1 }
     }
 }
 
@@ -79,6 +79,7 @@ impl Settings {
         let mut s: Self = serde_json::from_value(cur).unwrap_or_default();
         // 2.1: o Kon passa a aparecer nos seus prints (antes sumia por padrão); quem quiser liga de novo nos Ajustes
         if loaded.get("rev").is_none() { s.hide_in_capture = false; s.rev = 1; }
+        (s.mascot_color, s.mascot_eyes) = crate::mascot::known(&s.mascot_color, &s.mascot_eyes);
         s
     }
     pub fn save(&self) {

@@ -20,7 +20,7 @@ use crate::calendar;
 use crate::updater;
 use crate::sounds;
 use crate::lyrics;
-use crate::mascot::{self, Mood, Outfit};
+use crate::mascot::{self, Mood};
 use crate::reminders::{self, Rem};
 use crate::translate as tr;
 use crate::inuse::{self, InUse};
@@ -172,6 +172,8 @@ pub struct KonApp {
     art: Option<(String, egui::TextureHandle)>,
     art_color: Option<Color32>,
     art_bad: String,
+    /// "sua cor" do mascote: posição das barras e o código sendo digitado
+    mcol: Option<(f32, f32)>, mhex: String,
     lyr: lyrics::Shared,
     lyr_y: f32,
     success_at: Option<Instant>,
@@ -246,7 +248,7 @@ impl KonApp {
             last_frame: Instant::now(),
             blink_at: Instant::now() + Duration::from_millis(3800),
             focus: Focus { total: mins * 60, left: (mins * 60) as f32, running_until: None, finished_at: None },
-            weather, loc, cal_month: false, tasks: Tasks::load(), sys, sys_on, art: None, art_color: None, art_bad: String::new(), lyr: lyrics::new(), lyr_y: 0.0, success_at: None, clips, clip_scroll: 0.0, toast_msg: None, ctoast: None, quick: quick::load(), qform: None, qedit: false, sys_alerts, usage: usage::new(), claude_usage_tab: std::env::var("KON_USAGE").is_ok(), usage_at: None, sheet_scroll: 0.0, sleep_until: None, inuse: { let c = cc.egui_ctx.clone(); inuse::start(move || c.request_repaint()) }, sheet_tab: if std::env::var("KON_SHEET").as_deref() == Ok("pages") { 1 } else { 0 }, show_key: false, loc_menu: false, ics_in: None, vol_dragging: false, report_state: 0, report_note: String::new(), report_shot: false, report_result: None, ob_step: 0, cal: Arc::new(Mutex::new(calendar::State::default())), cal_ctx: cc.egui_ctx.clone(), upd: updater::new(), drag_page: None, ask: Arc::new(Mutex::new(ai::Ask::default())), ask_q: std::env::var("KON_Q").unwrap_or_default(), ask_rows: 0.0, hot: { let c = cc.egui_ctx.clone(); hotkeys::start(move || c.request_repaint()) }, key_in: [String::new(), String::new()], model_in: [String::new(), String::new()], copied_at: None, dbg_last: String::new(), dismissed: vec![], meeting_sounded: None, key_sounded: false, fg: Arc::new(Mutex::new((false, false, None))), hud_at: None, vol_seen: None, perm_count: 0, dnd_prev: None, hidden: false, capture_applied: None, rems: reminders::load(), due: vec![], tr: Arc::new(Mutex::new(Tr { src: "Detect".into(), tgt: "English".into(), ..Default::default() })), ta: Arc::new(Mutex::new(if std::env::var("KON_DEMO").as_deref() == Ok("texto") { TextAct { text: "oi pessoal, segue o orçamento atualizado da obra, qualquer coisa me avisa".into(), ..Default::default() } } else { TextAct::default() })), stash: Stash::load(), claude: { let c = cc.egui_ctx.clone(); claude::start(approvals0, move || c.request_repaint()) }, hooks_on: claude::hooks_state().0, hooks_err: None, files_scroll: 0.0, drop_back: None, adding: None, editing: false, focusable: false, ocr_shot: None, ocr: Arc::new(Mutex::new(OcrRes::default())), ocr_q: String::new(), ask_file: None, dict: Arc::new(Mutex::new((false, None, 0))), rates: calc::rates_new(), drop_zone: 0, diag_at: None, diag_n: 0, drag_req: None, dragging_out: None, drop_prev: None, drop_rects: [Rect::NOTHING; 3], zip_res: Arc::new(Mutex::new(None)),
+            weather, loc, cal_month: false, tasks: Tasks::load(), sys, sys_on, art: None, art_color: None, art_bad: String::new(), mcol: None, mhex: String::new(), lyr: lyrics::new(), lyr_y: 0.0, success_at: None, clips, clip_scroll: 0.0, toast_msg: None, ctoast: None, quick: quick::load(), qform: None, qedit: false, sys_alerts, usage: usage::new(), claude_usage_tab: std::env::var("KON_USAGE").is_ok(), usage_at: None, sheet_scroll: 0.0, sleep_until: None, inuse: { let c = cc.egui_ctx.clone(); inuse::start(move || c.request_repaint()) }, sheet_tab: if std::env::var("KON_SHEET").as_deref() == Ok("pages") { 1 } else { 0 }, show_key: false, loc_menu: false, ics_in: None, vol_dragging: false, report_state: 0, report_note: String::new(), report_shot: false, report_result: None, ob_step: 0, cal: Arc::new(Mutex::new(calendar::State::default())), cal_ctx: cc.egui_ctx.clone(), upd: updater::new(), drag_page: None, ask: Arc::new(Mutex::new(ai::Ask::default())), ask_q: std::env::var("KON_Q").unwrap_or_default(), ask_rows: 0.0, hot: { let c = cc.egui_ctx.clone(); hotkeys::start(move || c.request_repaint()) }, key_in: [String::new(), String::new()], model_in: [String::new(), String::new()], copied_at: None, dbg_last: String::new(), dismissed: vec![], meeting_sounded: None, key_sounded: false, fg: Arc::new(Mutex::new((false, false, None))), hud_at: None, vol_seen: None, perm_count: 0, dnd_prev: None, hidden: false, capture_applied: None, rems: reminders::load(), due: vec![], tr: Arc::new(Mutex::new(Tr { src: "Detect".into(), tgt: "English".into(), ..Default::default() })), ta: Arc::new(Mutex::new(if std::env::var("KON_DEMO").as_deref() == Ok("texto") { TextAct { text: "oi pessoal, segue o orçamento atualizado da obra, qualquer coisa me avisa".into(), ..Default::default() } } else { TextAct::default() })), stash: Stash::load(), claude: { let c = cc.egui_ctx.clone(); claude::start(approvals0, move || c.request_repaint()) }, hooks_on: claude::hooks_state().0, hooks_err: None, files_scroll: 0.0, drop_back: None, adding: None, editing: false, focusable: false, ocr_shot: None, ocr: Arc::new(Mutex::new(OcrRes::default())), ocr_q: String::new(), ask_file: None, dict: Arc::new(Mutex::new((false, None, 0))), rates: calc::rates_new(), drop_zone: 0, diag_at: None, diag_n: 0, drag_req: None, dragging_out: None, drop_prev: None, drop_rects: [Rect::NOTHING; 3], zip_res: Arc::new(Mutex::new(None)),
             _tray: tray::Tray::new(cc.egui_ctx.clone()),
             quit: false,
             win_open: std::env::var("KON_DEMO").as_deref() == Ok("ajustes"), win_sec: std::env::var("KON_SEC").ok().and_then(|s| s.parse().ok()).unwrap_or(0), win_scroll: 0.0, win_msg: None, win_pos: None, win_focus: true, win_raise: 0,
@@ -661,7 +663,7 @@ impl KonApp {
                 let rot = emath::Rot2::from_angle(ang);
                 p.add(egui::epaint::TextShape::new(c - rot * vec2(0.0, half.y), g, orange).with_angle(ang));
                 p.text(pos2(c.x + 7.5 + 6.0, r.center().y), Align2::LEFT_CENTER, self.claude_label(&l), bold(12.5), fade(Color32::WHITE, alpha));
-                self.tofu(ui, r.center(), 0.82, mood, blink, alpha);
+                self.tofu(ui, r.center(), 0.96, mood, blink, alpha);
                 p.text(pos2(r.right() - 11.0, r.center().y), Align2::RIGHT_CENTER, mmss(claude_elapsed(&l)), FontId::monospace(12.5), fade(Color32::from_white_alpha(191), alpha));
                 ui.ctx().request_repaint_after(Duration::from_millis(50));
             }
@@ -670,7 +672,7 @@ impl KonApp {
                 p.circle_stroke(c, 8.7, Stroke::new(2.6_f32, fade(Color32::from_rgba_unmultiplied(168, 85, 247, 64), alpha)));
                 let frac = if self.focus.total > 0 { self.focus.left / self.focus.total as f32 } else { 0.0 };
                 arc(p, c, 8.7, frac.clamp(0.0, 1.0), Stroke::new(2.6_f32, fade(Color32::from_rgb(168, 85, 247), alpha)));
-                self.tofu(ui, r.center(), 0.82, mood, blink, alpha);
+                self.tofu(ui, r.center(), 0.96, mood, blink, alpha);
                 p.text(pos2(r.right() - 9.0 - 6.0, r.center().y), Align2::RIGHT_CENTER, mmss(self.focus.left), FontId::monospace(13.0), fade(Color32::from_rgb(216, 180, 254), alpha));
             }
             "usage" if r.width() > COMPACT.x + 40.0 => {
@@ -688,10 +690,10 @@ impl KonApp {
                 let art = Rect::from_center_size(pos2(r.left() + 7.0 + 11.5, r.center().y), vec2(23.0 * sc, 23.0 * sc));
                 if let Some((_, t)) = &self.art { egui::Image::from_texture(t).corner_radius(6).tint(fade(Color32::WHITE, alpha)).paint_at(ui, art); }
                 else { gradient_rr(p, art, 6.0, Color32::from_rgb(49, 46, 129), Color32::from_rgb(157, 23, 77), alpha); }
-                self.tofu(ui, r.center(), 0.82, mood, blink, alpha);
+                self.tofu(ui, r.center(), 0.96, mood, blink, alpha);
                 draw_bars(p, pos2(r.right() - 13.0 - 15.25, r.center().y), self.art_color.unwrap_or(Color32::from_rgb(255, 122, 184)), m.playing, alpha);
             }
-            _ => { self.tofu(ui, r.center(), 0.82, mood, blink, alpha); }
+            _ => { self.tofu(ui, r.center(), 0.96, mood, blink, alpha); }
         }
         // microfone/câmera em uso: dois pontinhos no canto, como no iPhone
         let iu = self.inuse.lock().unwrap().clone();
@@ -944,15 +946,6 @@ impl KonApp {
         }
     }
 
-    fn outfit(&self) -> Outfit {
-        if self.settings.outfit != "auto" { return Outfit::from_id(&self.settings.outfit); }
-        let all_done = !self.tasks.list.is_empty() && self.tasks.list.iter().all(|t| t.done);
-        if self.claude.lock().unwrap().live.working() { Outfit::Helmet }
-        else if self.media.snapshot().playing { Outfit::Headphones }
-        else if self.focus.running_until.is_some() { Outfit::Sunglasses }
-        else if all_done { Outfit::Crown }
-        else { Outfit::None }
-    }
     fn success(&self) -> bool { self.success_at.map_or(false, |t| t.elapsed() < Duration::from_millis(1300)) }
     fn flash_success(&mut self) { self.success_at = Some(Instant::now()); }
     /// Modo da ilha fechada (mesma prioridade do Kon atual).
@@ -979,7 +972,7 @@ impl KonApp {
         let t = ui.input(|i| i.time) as f32;
         let mut pose = self.pose(ui, c);
         if blink { let k = (0.14 - (self.blink_at + Duration::from_millis(140)).saturating_duration_since(Instant::now()).as_secs_f32()).max(0.0) / 0.14; pose.blink = 1.0 - (2.0 * k - 1.0).abs(); ui.ctx().request_repaint_after(Duration::from_millis(16)); }
-        mascot::draw(ui.painter(), c, size, mood, self.outfit(), self.mascot_style(), pose, t, a);
+        mascot::draw(ui.painter(), c, size, mood, self.mascot_style(), pose, t, a);
         if mascot::animates(mood) { ui.ctx().request_repaint_after(Duration::from_millis(if size < 1.0 { 50 } else { 25 })); }
     }
 
@@ -2547,16 +2540,57 @@ impl KonApp {
             let rr = row(y, area.left(), w, 40.0);
             pc.text(pos2(rr.left() + 12.0, rr.center().y), Align2::LEFT_CENTER, "Cor", FontId::proportional(12.0), dim(255));
             let mut cx = rr.right() - 22.0;
+            // a última bolinha é a sua cor: um arco-íris até você escolher
+            let own = self.settings.mascot_color.starts_with('#');
+            {
+                let ce = pos2(cx, rr.center().y); let br = Rect::from_center_size(ce, vec2(26.0, 26.0));
+                let rs = ui.interact(br.intersect(area), ui.id().with("mcol-own"), Sense::click()).on_hover_text("Sua cor");
+                if own || rs.hovered() { pc.circle_stroke(ce, 12.5, Stroke::new(2.0_f32, dim(if own { 255 } else { 90 }))); }
+                let mut me = egui::Mesh::default(); me.colored_vertex(ce, dim(255));
+                for i in 0..=36 { let an = i as f32 / 36.0 * std::f32::consts::TAU; me.colored_vertex(ce + vec2(an.cos(), an.sin()) * 9.5, fade(hexc(mascot::hue_tone(i as f32 / 36.0 % 1.0, 0.5)), alpha)); if i > 0 { me.add_triangle(0, i, i + 1); } }
+                pc.add(Shape::mesh(me));
+                if vis(br) && rs.clicked() && !own { self.settings.mascot_color = self.settings.mascot_custom.clone(); self.settings.save(); }
+                cx -= 30.0;
+            }
             for (id, label, c) in mascot::COLORS.iter().rev() {
                 let ce = pos2(cx, rr.center().y); let br = Rect::from_center_size(ce, vec2(26.0, 26.0));
                 let rs = ui.interact(br.intersect(area), ui.id().with(("mcol", *id)), Sense::click()).on_hover_text(*label);
                 let on = self.settings.mascot_color == *id;
                 if on || rs.hovered() { pc.circle_stroke(ce, 12.5, Stroke::new(2.0_f32, dim(if on { 255 } else { 90 }))); }
-                if *id == "auto" { pc.circle_filled(ce, 9.5, dim(30)); pc.text(ce, Align2::CENTER_CENTER, "A", bold(11.0), dim(230)); } else { pc.circle_filled(ce, 9.5, hexc(*c)); }
+                if *id == "branco" { pc.circle_filled(ce, 9.5, dim(255)); } else {
+                    // corpo preto com a cor em cima, como no mascote
+                    let pts: Vec<Pos2> = (0..40).map(|i| { let an = i as f32 / 40.0 * std::f32::consts::TAU; ce + vec2(an.cos(), an.sin()) * 9.5 }).collect();
+                    let (top, base) = (hexc(*c), Color32::from_rgb(13, 14, 20));
+                    mascot::blob(&pc, &pts, ce, |q| fade(lerp_c(top, base, ((q.y - ce.y + 5.0) / 11.0).clamp(0.0, 1.0)), alpha));
+                    if *id == "preto" { pc.circle_stroke(ce, 9.0, Stroke::new(1.0_f32, fade(Color32::from_rgb(124, 140, 214), alpha))); }
+                }
                 if vis(br) && rs.clicked() { self.settings.mascot_color = id.to_string(); self.settings.save(); }
                 cx -= 30.0;
             }
             y += 40.0 + gap;
+            if own {
+                let rr = row(y, area.left(), w, 74.0);
+                let hexn = u32::from_str_radix(self.settings.mascot_color.trim_start_matches('#'), 16).unwrap_or(0x7C5CFF);
+                let (mut h, mut t) = self.mcol.filter(|m| mascot::hue_tone(m.0, m.1) == hexn).unwrap_or_else(|| mascot::to_hue_tone(hexn));
+                let mut ch = false; let h0 = h;
+                for (k, name) in ["Cor", "Tom"].iter().enumerate() {
+                    let cy = rr.top() + 22.0 + k as f32 * 30.0;
+                    pc.text(pos2(rr.left() + 12.0, cy), Align2::LEFT_CENTER, *name, FontId::proportional(11.5), dim(200));
+                    let bar = Rect::from_min_max(pos2(rr.left() + 52.0, cy - 6.0), pos2(rr.right() - 104.0, cy + 6.0));
+                    ch |= if vis(bar) { color_bar(ui, &pc, bar, if k == 0 { &mut h } else { &mut t }, |v| hexc(if k == 0 { mascot::hue_tone(v, 0.5) } else { mascot::hue_tone(h0, v) }), alpha, name) } else { false };
+                }
+                if ch { self.mcol = Some((h, t)); self.settings.mascot_color = format!("#{:06X}", mascot::hue_tone(h, t)); self.settings.mascot_custom = self.settings.mascot_color.clone(); self.mhex = self.settings.mascot_color.clone(); self.settings.save(); }
+                // código exato, para quem tem a cor da marca
+                let fr = Rect::from_min_max(pos2(rr.right() - 92.0, rr.center().y - 14.0), pos2(rr.right() - 10.0, rr.center().y + 14.0));
+                pc.rect_filled(fr, CornerRadius::same(8), dim(16));
+                if vis(fr) {
+                    let te = egui::TextEdit::singleline(&mut self.mhex).char_limit(7).hint_text("#7C5CFF").frame(false).font(FontId::monospace(11.5)).text_color(Color32::WHITE).desired_width(70.0);
+                    let rs = ui.put(fr.shrink2(vec2(8.0, 5.0)), te);
+                    if !rs.has_focus() && !rs.lost_focus() { self.mhex = self.settings.mascot_color.clone(); }
+                    if rs.changed() { let x = self.mhex.trim().trim_start_matches('#').to_uppercase(); if x.len() == 6 && u32::from_str_radix(&x, 16).is_ok() { self.settings.mascot_color = format!("#{x}"); self.settings.mascot_custom = self.settings.mascot_color.clone(); self.mcol = None; self.settings.save(); } }
+                }
+                y += 74.0 + gap;
+            }
             let rr = row(y, area.left(), w, 40.0);
             pc.text(pos2(rr.left() + 12.0, rr.center().y), Align2::LEFT_CENTER, "Olhos", FontId::proportional(12.0), dim(255));
             let mut ey = self.settings.mascot_eyes.clone();
@@ -2568,24 +2602,6 @@ impl KonApp {
             pc.text(pos2(rr.left() + 12.0, rr.center().y + 9.0), Align2::LEFT_CENTER, "desligue se quiser o mínimo de consumo", FontId::proportional(10.5), dim(165));
             if vis(rr) && toggle_c(ui, &pc, pos2(rr.right() - 29.0, rr.center().y), self.settings.eyes_follow, alpha, green).clicked() { self.settings.eyes_follow = !self.settings.eyes_follow; self.settings.save(); }
             y += 44.0 + gap + 4.0;
-            section(&mut y, "Roupa");
-        let cw = (w - 4.0 * 6.0) / 5.0;
-        let mut items: Vec<(String, String, String)> = vec![("auto".into(), "Automática".into(), "muda com o que está acontecendo".into()), ("none".into(), "Sem roupa".into(), String::new())];
-        items.extend(mascot::Outfit::ALL.iter().map(|o| (o.1.to_string(), o.2.to_string(), o.3.to_string())));
-        let t = ui.input(|i| i.time) as f32;
-        let auto_outfit = { let mut s2 = self.settings.clone(); s2.outfit = "auto".into(); let o = std::mem::replace(&mut self.settings, s2); let r = self.outfit(); self.settings = o; r };
-        for (i, (id, label, hint)) in items.iter().enumerate() {
-            let rr = Rect::from_min_size(pos2(area.left() + (i % 5) as f32 * (cw + 6.0), y + (i / 5) as f32 * (62.0 + 6.0)), vec2(cw, 62.0));
-            let rsp = ui.interact(rr.intersect(area), ui.id().with(("outfit", id.as_str())), Sense::click()).on_hover_text(if hint.is_empty() { label.as_str() } else { hint.as_str() });
-            let on = self.settings.outfit == *id;
-            pc.rect_filled(rr, CornerRadius::same(12), dim(if on { 25 } else if rsp.hovered() { 18 } else { 8 }));
-            pc.rect_stroke(rr, CornerRadius::same(12), Stroke::new(1.0_f32, dim(if on { 102 } else { 15 })), egui::StrokeKind::Inside);
-            let o = if id == "auto" { auto_outfit } else { mascot::Outfit::from_id(id) };
-            mascot::draw(&pc, pos2(rr.center().x, rr.top() + 12.0 + 17.0), 1.05, Mood::Idle, o, self.mascot_style(), mascot::Pose::default(), t, alpha);
-            pc.text(pos2(rr.center().x, rr.bottom() - 10.0), Align2::CENTER_CENTER, ellipsize_w(ui, label, 9.5, cw - 8.0), FontId::proportional(9.5), dim(179));
-            if vis(rr) && rsp.clicked() { self.settings.outfit = id.clone(); self.settings.save(); }
-        }
-        y += 2.0 * (62.0 + 6.0) - 6.0 + gap;
         }
         if sec == 3 {
         let rr = row(y, area.left(), w, 36.0);
@@ -2804,7 +2820,7 @@ impl KonApp {
         let pose0 = self.pose(ui, c);
         let foot = c.y + 2.1 * 5.0 * size;
         let hop_k = (2.6 / size).min(1.0); // grande, pula proporcionalmente menos para não sair da ilha
-        for k in 0..6 { let f = (1.0 - pose0.hop * 0.35) * (1.0 - k as f32 * 0.13); p.add(Shape::ellipse_filled(pos2(c.x, foot + 2.5 * size), vec2(12.5 * size * f, 1.9 * size * f), fade(Color32::BLACK, a * 0.13))); }
+        for k in 0..6 { let f = (1.0 - pose0.hop * 0.35) * (1.0 - k as f32 * 0.13); p.add(Shape::ellipse_filled(pos2(c.x, foot + 2.5 * size), vec2(14.0 * size * f, 1.9 * size * f), fade(Color32::BLACK, a * 0.13))); }
         let base = { let m = self.media.snapshot(); self.compact_mood(&m) };
         let mood = self.hero_mood(base);
         let t = ui.input(|i| i.time) as f32;
@@ -2813,7 +2829,7 @@ impl KonApp {
         if !calm() { pose.squash += (t * std::f32::consts::TAU / 3.4).sin() * 0.018; }
         let to = (self.blink_at + Duration::from_millis(140)).saturating_duration_since(Instant::now()).as_secs_f32();
         if to < 0.14 { pose.blink = 1.0 - (2.0 * (0.14 - to) / 0.14 - 1.0).abs(); }
-        mascot::draw(p, c, size, mood, self.outfit(), self.mascot_style(), pose, t, a);
+        mascot::draw(p, c, size, mood, self.mascot_style(), pose, t, a);
         ui.ctx().request_repaint_after(Duration::from_millis(33));
     }
     /// Vidro: envia a imagem nova para a placa de vídeo e acha a posição da janela dentro do monitor.
@@ -4206,6 +4222,27 @@ fn seg_h<T: PartialEq + Clone>(ui: &mut egui::Ui, p: &egui::Painter, right: Pos2
     changed
 }
 /// Controle deslizante (input range do Kon atual: trilho fino e bolinha branca).
+/// Barra colorida para escolher uma cor (0..1), pintada com as próprias cores.
+fn color_bar(ui: &mut egui::Ui, p: &egui::Painter, r: Rect, val: &mut f32, col: impl Fn(f32) -> Color32, a: f32, id: &str) -> bool {
+    let resp = ui.interact(r.expand2(vec2(4.0, 6.0)), ui.id().with(("cbar", id)), Sense::click_and_drag());
+    let mut changed = false;
+    if resp.dragged() || resp.clicked() { if let Some(q) = resp.interact_pointer_pos() { let v = ((q.x - r.left()) / r.width()).clamp(0.0, 0.999); if (v - *val).abs() > 1e-4 { *val = v; changed = true; } } }
+    let mut m = egui::Mesh::default(); let rad = r.height() / 2.0;
+    // pontas redondas: mais colunas nas beiradas, seguindo a curva
+    let cap = (0..=8).map(|i| { let an = i as f32 / 8.0 * std::f32::consts::FRAC_PI_2; (rad * (1.0 - an.cos()), rad * an.sin()) }).collect::<Vec<_>>();
+    let mut cols: Vec<(f32, f32)> = cap.iter().map(|c| (r.left() + c.0, c.1)).collect();
+    cols.extend((1..40).map(|i| (r.left() + rad + (r.width() - 2.0 * rad) * i as f32 / 40.0, rad)));
+    cols.extend(cap.iter().rev().map(|c| (r.right() - c.0, c.1)));
+    for (i, (x, hh)) in cols.iter().enumerate() {
+        let c = fade(col(((x - r.left()) / r.width()).clamp(0.0, 0.999)), a);
+        m.colored_vertex(pos2(*x, r.center().y - hh), c); m.colored_vertex(pos2(*x, r.center().y + hh), c);
+        if i > 0 { let k = i as u32 * 2; m.add_triangle(k - 2, k - 1, k); m.add_triangle(k - 1, k, k + 1); }
+    }
+    p.add(Shape::mesh(m));
+    let kc = pos2(r.left() + r.width() * *val, r.center().y);
+    p.circle_filled(kc + vec2(0.0, 1.0), 9.0, fade(Color32::from_black_alpha(80), a)); p.circle_filled(kc, 8.5, fade(Color32::WHITE, a)); p.circle_filled(kc, 6.0, fade(col(*val), a));
+    changed
+}
 fn slider(ui: &mut egui::Ui, p: &egui::Painter, r: Rect, val: &mut f32, min: f32, max: f32, step: f32, a: f32, id: &str) -> bool {
     let track = Rect::from_min_max(pos2(r.left(), r.center().y - 2.0), pos2(r.right(), r.center().y + 2.0));
     let resp = ui.interact(r, ui.id().with(("slider", id)), Sense::click_and_drag());

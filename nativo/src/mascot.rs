@@ -1,22 +1,10 @@
-//! O mascote do Kon (o "tofu"), igual ao KonMascot.tsx do Kon atual: expressão, tom, selo, movimento e roupas.
+//! O mascote do Kon, a partir do desenho do dono: corpo gordinho de base lisa, duas orelhas redondas e olhos ovais.
+//! O corpo é uma imagem com volume (assets/corpo-*.png) e a cor das orelhas é uma segunda imagem por cima, que some até a altura dos olhos.
 
 use eframe::egui::{self, pos2, vec2, Color32, CornerRadius, Pos2, Rect, Shape, Stroke};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mood { Idle, Working, Attention, Done, Error, Eating, Music, Calm, Sleep, Listening }
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Outfit { None, Helmet, Headphones, Sunglasses, Santa, Cap, Bow, Scarf, Crown }
-
-impl Outfit {
-    pub const ALL: [(Outfit, &'static str, &'static str, &'static str); 8] = [
-        (Outfit::Helmet, "helmet", "Capacete de obra", "Claude trabalhando"), (Outfit::Headphones, "headphones", "Fone de ouvido", "tocando música"),
-        (Outfit::Sunglasses, "sunglasses", "Óculos escuros", "modo foco"), (Outfit::Santa, "santa", "Gorro de Natal", "só se você escolher"),
-        (Outfit::Cap, "cap", "Boné", "dia a dia"), (Outfit::Bow, "bow", "Laço", "fofura"), (Outfit::Scarf, "scarf", "Cachecol", "dias frios"),
-        (Outfit::Crown, "crown", "Coroa", "tarefas do dia 100%"),
-    ];
-    pub fn from_id(id: &str) -> Outfit { Self::ALL.iter().find(|o| o.1 == id).map_or(Outfit::None, |o| o.0) }
-}
 
 fn hex(h: u32) -> Color32 { Color32::from_rgb((h >> 16) as u8, (h >> 8) as u8, h as u8) }
 fn fade(c: Color32, a: f32) -> Color32 { c.gamma_multiply(a.clamp(0.0, 1.0)) }
@@ -28,17 +16,51 @@ fn tint(m: Mood) -> Color32 {
 
 /* ───────── personagem, cor e olhos (Ajustes → Mascote) ───────── */
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Eyes { Classic, Shiny, Big }
-pub const EYES: [(Eyes, &str, &str); 3] = [(Eyes::Classic, "classico", "Clássico"), (Eyes::Shiny, "brilho", "Brilhante"), (Eyes::Big, "grande", "Curioso")];
-/// "auto" é o branco natural do Tofu.
-pub const COLORS: [(&str, &str, u32); 8] = [("auto", "Natural", 0), ("branco", "Branco", 0xFFFFFF), ("laranja", "Laranja", 0xFF9A4D), ("amarelo", "Amarelo", 0xFFD35C), ("menta", "Menta", 0x8FE3C0), ("azul", "Azul", 0x8CC8FF), ("lilas", "Lilás", 0xC3B1FF), ("rosa", "Rosa", 0xFFB0CF)];
+pub enum Eyes { Oval, Round, Big }
+pub const EYES: [(Eyes, &str, &str); 3] = [(Eyes::Oval, "classico", "Ovais"), (Eyes::Round, "redondo", "Redondos"), (Eyes::Big, "grande", "Grandes")];
+/// Corpo preto com a cor nas orelhas; "auto" é o Kon de fábrica. Preto e branco são os lisos.
+pub const COLORS: [(&str, &str, u32); 8] = [("auto", "Azul", 0x2F94FF), ("roxo", "Roxo", 0x8A68FF), ("menta", "Menta", 0x35CFA0), ("amarelo", "Amarelo", 0xFFC93C), ("laranja", "Laranja", 0xFF8A3D), ("rosa", "Rosa", 0xFF69AA), ("preto", "Preto", 0x0D0E14), ("branco", "Branco", 0xFFFFFF)];
 
+/// `body`: cor do corpo (nada = preto). `ears`: cor do degradê das orelhas.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Style { pub color: Option<u32>, pub eyes: Eyes }
+pub struct Style { pub body: Option<u32>, pub ears: Option<u32>, pub eyes: Eyes }
 impl Style {
     pub fn from_ids(color: &str, eyes: &str) -> Style {
-        Style { color: COLORS.iter().find(|c| c.0 == color && c.0 != "auto").map(|c| c.2), eyes: EYES.iter().find(|e| e.1 == eyes).map_or(Eyes::Classic, |e| e.0) }
+        let own = color.strip_prefix('#').filter(|h| h.len() == 6).and_then(|h| u32::from_str_radix(h, 16).ok());
+        let (body, ears) = match (own, color) {
+            (Some(c), _) => (Some(c), Some(ear_of(c))),
+            (_, "preto") => (None, None),
+            (_, "branco") => (Some(0xFFFFFF), Some(0xB9A4FF)),
+            _ => (None, Some(COLORS.iter().find(|c| c.0 == color).unwrap_or(&COLORS[0]).2)),
+        };
+        Style { body, ears, eyes: EYES.iter().find(|e| e.1 == eyes).map_or(Eyes::Oval, |e| e.0) }
     }
+    /// Corpo escuro: pede olhos claros e contorno de luz.
+    pub fn dark(&self) -> bool { self.body.is_none_or(|c| { let c = hex(c); 0.299 * c.r() as f32 + 0.587 * c.g() as f32 + 0.114 * (c.b() as f32) < 84.0 }) }
+}
+/// Cor e olhos guardados por uma versão antiga: passa para a opção equivalente de agora, para os Ajustes mostrarem a escolha certa.
+pub fn known(color: &str, eyes: &str) -> (String, String) {
+    let own = color.len() == 7 && color.strip_prefix('#').is_some_and(|h| u32::from_str_radix(h, 16).is_ok());
+    let c = if own || COLORS.iter().any(|c| c.0 == color) { color } else if color == "lilas" { "roxo" } else { "auto" };
+    (c.into(), if EYES.iter().any(|e| e.1 == eyes) { eyes } else { "classico" }.into())
+}
+/// Na cor própria, as orelhas são a mesma cor puxada para o tom vizinho, um pouco mais viva (num cinza, só mais clara ou mais escura).
+fn ear_of(c: u32) -> u32 {
+    let h = egui::epaint::Hsva::from_rgb([(c >> 16 & 255) as f32 / 255.0, (c >> 8 & 255) as f32 / 255.0, (c & 255) as f32 / 255.0]);
+    let e = if h.s < 0.08 { egui::epaint::Hsva::new(h.h, h.s, if h.v > 0.5 { h.v * 0.72 } else { h.v + 0.35 }, 1.0) } else { egui::epaint::Hsva::new((h.h - 0.055).rem_euclid(1.0), h.s * 0.92, (h.v + 0.12).min(1.0), 1.0) };
+    let [r, g, b] = e.to_rgb().map(|x| (x * 255.0).round() as u32);
+    r << 16 | g << 8 | b
+}
+/// Matiz (0..1) e tom (0 escuro, 0,5 vivo, 1 claro) → cor. É o que as duas barras de "sua cor" controlam.
+pub fn hue_tone(h: f32, t: f32) -> u32 {
+    let (sat, v) = if t < 0.5 { (0.80, 0.12 + 1.76 * t) } else { (0.80 - 1.44 * (t - 0.5), 1.0) };
+    let [r, g, b] = egui::epaint::Hsva::new(h, sat, v, 1.0).to_rgb().map(|x| (x * 255.0).round() as u32);
+    r << 16 | g << 8 | b
+}
+/// O inverso, para abrir as barras na cor salva.
+pub fn to_hue_tone(c: u32) -> (f32, f32) {
+    let h = egui::epaint::Hsva::from_rgb([(c >> 16 & 255) as f32 / 255.0, (c >> 8 & 255) as f32 / 255.0, (c & 255) as f32 / 255.0]);
+    (h.h, if h.v < 0.995 { ((h.v - 0.12) / 1.76).clamp(0.0, 0.5) } else { (0.5 + (0.80 - h.s) / 1.44).clamp(0.5, 1.0) })
 }
 
 /// Postura do momento: para onde olha (−1..1), piscada (0 aberto, 1 fechado), amassado (− estica, + achata) e pulo (0..1).
@@ -79,11 +101,21 @@ pub fn blob(p: &egui::Painter, pts: &[Pos2], center: Pos2, col: impl Fn(Pos2) ->
     p.add(Shape::mesh(mesh));
 }
 
-/// `size`: 1 → corpo de 26×21 px. `t`: segundos desde o início (para os movimentos).
-pub fn draw(p: &egui::Painter, center: Pos2, size: f32, mood: Mood, outfit: Outfit, st: Style, pose: Pose, t: f32, a: f32) {
+/// O desenho original usa um quadro de 680×440; aqui a base fica em y = 390 e o centro em x = 340.
+const F: f32 = 0.0115;
+fn dx(x: f32) -> f32 { (x - 340.0) * F }
+fn dy(y: f32) -> f32 { 2.1 - (390.0 - y) * F }
+/// Contorno do corpo, em unidades do personagem (para a linha de luz).
+fn outline() -> Vec<(f32, f32)> {
+    const C: [[f32; 8]; 7] = [[340., 80., 284., 80., 264., 20., 200., 20.], [200., 20., 126., 20., 80., 112., 80., 218.], [80., 218., 80., 322., 124., 390., 204., 390.], [204., 390., 295., 390., 385., 390., 476., 390.], [476., 390., 556., 390., 600., 322., 600., 218.], [600., 218., 600., 112., 554., 20., 480., 20.], [480., 20., 416., 20., 396., 80., 340., 80.]];
+    C.iter().flat_map(|q| (0..9).map(move |i| { let t = i as f32 / 9.0; let u = 1.0 - t; let b = [u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t]; let e = |k: usize| (0..4).map(|j| b[j] * q[2 * j + k]).sum::<f32>(); (dx(e(0)), dy(e(1))) })).collect()
+}
+
+/// `size`: 1 → corpo de 30×21 px. `t`: segundos desde o início (para os movimentos).
+pub fn draw(p: &egui::Painter, center: Pos2, size: f32, mood: Mood, st: Style, pose: Pose, t: f32, a: f32) {
     use std::f32::consts::TAU;
     let s = size * 5.0;
-    let (w, h) = (5.2 * s, 4.2 * s);
+    let (w, h) = (6.0 * s, 4.2 * s);
     let mut c = center;
     let mut rot = 0.0f32;
     let mut sc = 1.0f32;
@@ -107,79 +139,75 @@ pub fn draw(p: &egui::Painter, center: Pos2, size: f32, mood: Mood, outfit: Outf
         let q = pos2(c.x + x * s * kx, foot + (y * s - h / 2.0) * ky);
         let d = q - c; pos2(c.x + d.x * cs - d.y * sn, c.y + d.x * sn + d.y * cs)
     };
-    let base = { let b = hex(st.color.unwrap_or(0xFFFFFF)); let tn = tint(mood); if b == Color32::WHITE { tn } else { mix(b, tn, 0.12) } };
-    let (top, bot) = (mix(base, Color32::WHITE, 0.35), if st.color.is_none_or(|c| c == 0xFFFFFF) { mix(base, hex(0xB9BEDA), 0.82) } else { mix(base, Color32::BLACK, 0.2) });
-    let shade = |q: Pos2| fade(mix(top, bot, ((q.y - (foot - h * ky)) / (h * ky)).clamp(0.0, 1.0).powf(1.35)), a);
-    let rr = |hw: f32, y0: f32, y1: f32, r: f32| -> Vec<Pos2> {
-        let mut v = vec![];
-        for (cx, cy, st) in [(hw - r, y1 - r, 0.0f32), (-hw + r, y1 - r, 90.0), (-hw + r, y0 + r, 180.0), (hw - r, y0 + r, 270.0)] { for i in 0..=10 { let an = (st + i as f32 * 9.0).to_radians(); v.push(m(cx + r * an.cos(), cy + r * an.sin())); } }
-        v
+    // corpo: a imagem com volume, deformada pelos mesmos cantos do personagem. A clara recebe a cor escolhida por cima
+    let (hw, y0, y1) = (270.0 * F, dy(10.0), dy(400.0));
+    let layer = |kind: Tex, col: Color32| {
+        let mut mesh = egui::Mesh::with_texture(texture(p.ctx(), kind));
+        for (x, y, u, v) in [(-hw, y0, 0.0, 0.0), (hw, y0, 1.0, 0.0), (hw, y1, 1.0, 1.0), (-hw, y1, 0.0, 1.0)] { mesh.vertices.push(egui::epaint::Vertex { pos: m(x, y), uv: pos2(u, v), color: fade(col, a) }); }
+        mesh.add_triangle(0, 1, 2); mesh.add_triangle(0, 2, 3);
+        p.add(Shape::mesh(mesh));
     };
-    let ink = fade(INK, a);
-    blob(p, &rr(2.6, -2.1, 2.1, 1.84), c, shade);
-    // brilho de vidro no alto (só aparece quando ele está grande)
-    if size >= 1.6 && mood != Mood::Eating { let v: Vec<Pos2> = (0..24).map(|i| { let an = i as f32 / 24.0 * TAU; m(-0.95 + 0.9 * an.cos(), -1.68 + 0.17 * an.sin()) }).collect(); blob(p, &v, m(-0.95, -1.68), |_| fade(Color32::from_white_alpha(210), a)); }
-    // ── olhos ──
-    let e = 1.25 / 5.0; // unidades do desenho original dos olhos
-    let gap = 5.2 * e * match st.eyes { Eyes::Big => 0.72, _ => 1.0 };
+    match st.body { None => layer(Tex::Dark, Color32::WHITE), Some(c) => layer(Tex::Light, mix(hex(c), tint(mood), 0.12)) }
+    if let Some(e) = st.ears { layer(Tex::Ears, hex(e)); }
+    // pequeno e preto num fundo escuro: uma linha de luz em volta, para o corpo não sumir
+    if st.dark() && size < 1.2 {
+        let pts: Vec<Pos2> = outline().iter().map(|&(x, y)| m(x * 0.985, y * 0.985)).collect();
+        p.add(Shape::closed_line(pts, Stroke::new(1.0_f32, fade(hex(0x9DB0FF), a * 0.42))));
+    }
+    let ink = fade(if st.dark() { hex(0xF4F1E8) } else { INK }, a);
+    // ── olhos: duas formas lisas, no centro ──
+    let small = size < 1.2; // na ilha fechada, um pouco maiores para dar para ver
+    let gap = 92.0 * F;
     let (lx, ly) = (pose.look.x * 0.62, pose.look.y * 0.5);
-    let ey = 0.05;
+    let ey = dy(216.0) + if mood == Mood::Eating { 0.62 } else { 0.0 };
     match mood {
         Mood::Done | Mood::Music | Mood::Sleep => {
-            let down = mood == Mood::Sleep;
-            let (aw, ah) = (4.6 * e, 3.0 * e);
-            for k in [-1.0f32, 1.0] {
-                let cx = k * (gap / 2.0 + aw / 2.0) + lx * 0.5;
-                let y0 = ey - ah / 2.0 + ly * 0.4;
-                let (p0, ct, p1) = if down { ((1.0, 1.0), (4.5, 6.0), (8.0, 1.0)) } else { ((1.0, 5.0), (4.5, 0.0), (8.0, 5.0)) };
-                let q = |(x, y): (f32, f32)| m(cx - aw / 2.0 + x / 9.0 * aw, y0 + y / 6.0 * ah);
-                p.add(Shape::line(quad(q(p0), q(ct), q(p1), 12), Stroke::new(1.9 / 9.0 * aw * s, ink)));
-                for z in [q(p0), q(p1)] { p.circle_filled(z, 0.95 / 9.0 * aw * s, ink); }
+            let k = if mood == Mood::Sleep { 1.0 } else { -1.0 };
+            let (aw, ah, th) = (0.44, 0.35 * k, if small { 0.26 } else { 0.22 });
+            for e in [-1.0f32, 1.0] {
+                let (cx, cy) = (e * gap + lx * 0.5, ey + ly * 0.4 - ah * 0.5);
+                let pts: Vec<Pos2> = (0..=14).map(|i| { let u = i as f32 / 7.0 - 1.0; m(cx + aw * u, cy + ah * (1.0 - u * u)) }).collect();
+                for z in [pts[0], pts[14]] { p.circle_filled(z, th * s * 0.5, ink); }
+                p.add(Shape::line(pts, Stroke::new(th * s, ink)));
             }
         }
         Mood::Error => {
-            let d = 4.4 * e;
-            for k in [-1.0f32, 1.0] {
-                let cc = m(k * (gap / 2.0 + d / 2.0), ey);
-                let r = d / 2.0 * 0.82 * s; let sa = t * TAU / 1.2;
-                p.add(Shape::line((0..=20).map(|i| { let an = sa + i as f32 / 20.0 * TAU * 0.75; pos2(cc.x + r * an.cos(), cc.y + r * an.sin()) }).collect(), Stroke::new((0.75 * s).max(1.2) * 0.9, ink)));
+            for e in [-1.0f32, 1.0] {
+                let cc = m(e * gap, ey); let (rr, sa) = (0.36 * s, t * TAU / 1.2);
+                p.add(Shape::line((0..=20).map(|i| { let an = sa + i as f32 / 20.0 * TAU * 0.75; pos2(cc.x + rr * an.cos(), cc.y + rr * an.sin()) }).collect(), Stroke::new((0.17 * s).max(1.1), ink)));
             }
-            cheeks(p, &m, s, a);
         }
         _ => {
-            let (mut ew, mut eh) = (if mood == Mood::Calm { 3.9 } else if mood == Mood::Attention { 3.7 } else { 3.3 } * e, match mood { Mood::Calm => 1.6, Mood::Attention => 4.4, _ => 3.9 } * e);
-            if st.eyes != Eyes::Classic { let k = if st.eyes == Eyes::Big { 1.75 } else { 1.35 }; ew *= k; eh = if mood == Mood::Calm { eh * 1.2 } else { ew.max(eh * k * 0.9) }; }
-            let shift = if matches!(mood, Mood::Working | Mood::Listening) { (t * TAU / 1.8).sin() * 0.9 * e } else { 0.0 };
-            let open = (1.0 - pose.blink).clamp(0.08, 1.0);
-            for k in [-1.0f32, 1.0] {
-                let (cx, cy) = (k * (gap / 2.0 + ew / 2.0) + shift + lx, ey + ly + if mood == Mood::Eating { 0.55 } else { 0.0 });
-                let (hw, hh) = (ew / 2.0, (eh * open).max(0.12) / 2.0);
-                let r = hw.min(hh);
-                let mut v = vec![];
-                for (x, y, st) in [(cx + hw - r, cy + hh - r, 0.0f32), (cx - hw + r, cy + hh - r, 90.0), (cx - hw + r, cy - hh + r, 180.0), (cx + hw - r, cy - hh + r, 270.0)] { for i in 0..=6 { let an = (st + i as f32 * 15.0).to_radians(); v.push(m(x + r * an.cos(), y + r * an.sin())); } }
+            let big = if small { 1.15 } else { 1.0 } * if mood == Mood::Attention { 1.14 } else { 1.0 };
+            let (rx, ry) = match st.eyes { Eyes::Oval => (24.0 * F, 42.0 * F), Eyes::Round => (0.31, 0.31), Eyes::Big => (0.37, 0.60) };
+            let (rx, ry) = (rx * big, ry * big);
+            let shift = if matches!(mood, Mood::Working | Mood::Listening) { (t * TAU / 1.8).sin() * 0.24 } else { 0.0 };
+            // fechando, o olho vira um traço um pouco mais largo
+            let open = (1.0 - pose.blink).clamp(0.0, 1.0) * if mood == Mood::Calm { 0.45 } else { 1.0 };
+            for e in [-1.0f32, 1.0] {
+                let (cx, cy) = (e * gap + shift + lx, ey + ly);
+                let (hw, hh) = (rx * (1.0 + 0.45 * (1.0 - open)), (ry * open).max(0.09));
+                let v: Vec<Pos2> = (0..36).map(|i| { let an = i as f32 / 36.0 * TAU; m(cx + hw * an.cos(), cy + hh * an.sin()) }).collect();
                 blob(p, &v, m(cx, cy), |_| ink);
-                // reflexo que fica parado enquanto o olho anda: dá profundidade
-                if open > 0.55 && mood != Mood::Calm && size > 0.7 { p.circle_filled(m(cx - hw * 0.28 - lx * 0.15, cy - hh * 0.38), ew * 0.17 * s, fade(Color32::WHITE, a)); if st.eyes != Eyes::Classic && size > 1.3 { p.circle_filled(m(cx + hw * 0.32, cy + hh * 0.4), ew * 0.08 * s, fade(Color32::from_white_alpha(170), a)); } }
             }
-            if st.eyes == Eyes::Big { cheeks(p, &m, s, a * 0.8); }
         }
     }
     if mood == Mood::Eating {
+        const MY: f32 = -0.72;
         // boca aberta no alto e, quando ele está grande, a folha descendo para dentro
         let hh = 0.36 + 0.1 * (t * TAU / 0.9).sin().abs();
-        let v: Vec<Pos2> = (0..36).map(|i| { let an = i as f32 / 36.0 * TAU; m(1.45 * an.cos(), -1.42 + hh * an.sin()) }).collect();
-        blob(p, &v, m(0.0, -1.42), |_| ink);
+        let v: Vec<Pos2> = (0..36).map(|i| { let an = i as f32 / 36.0 * TAU; m(0.98 * an.cos(), MY + hh * an.sin()) }).collect();
+        blob(p, &v, m(0.0, MY), |_| fade(INK, a));
+        if st.dark() { p.add(Shape::closed_line(v, Stroke::new((0.12 * s).max(1.0), fade(hex(0x7C8CD6), a)))); }
         if size >= 1.2 {
-            let k = (t / 1.5).fract(); let y = -3.4 + 2.6 * k * k;
-            let lip = m(0.0, -1.42 + hh * 0.35).y;
+            let k = (t / 1.5).fract(); let y = -3.4 + 3.2 * k * k;
+            let lip = m(0.0, MY + hh * 0.35).y;
             let pc = p.with_clip_rect(p.clip_rect().with_max_y(lip));
             let sheet = Rect::from_min_max(m(-0.62, y), m(0.62, y + 1.6));
             pc.rect_filled(sheet, CornerRadius::same((0.16 * s) as u8), fade(hex(0x9DB4FF), a * (k * 6.0).min(1.0)));
             for l in 0..3 { let ly = sheet.top() + (0.4 + l as f32 * 0.34) * s; pc.line_segment([pos2(sheet.left() + 0.25 * s, ly), pos2(sheet.right() - if l == 2 { 0.55 } else { 0.25 } * s, ly)], Stroke::new(0.12 * s, fade(hex(0x4A5BA8), a))); }
         }
     }
-    let wear = if size >= 0.6 && mood != Mood::Eating { outfit } else { Outfit::None };
-    if wear != Outfit::None { draw_outfit(p, pos2(c.x - w / 2.0, foot - h * ky), s, wear, a); }
     if mood == Mood::Sleep && size >= 0.9 {
         let k = (t % 2.4) / 2.4;
         let op = if k < 0.5 { k * 2.0 } else { (1.0 - k) * 2.0 };
@@ -187,9 +215,19 @@ pub fn draw(p: &egui::Painter, center: Pos2, size: f32, mood: Mood, outfit: Outf
             egui::FontId::new(2.0 * s, egui::FontFamily::Name("bold".into())), fade(Color32::from_rgb(199, 210, 254), a * op));
     }
 }
-fn cheeks(p: &egui::Painter, m: &impl Fn(f32, f32) -> Pos2, s: f32, a: f32) {
-    for k in [-1.0f32, 1.0] { let v: Vec<Pos2> = (0..18).map(|i| { let an = i as f32 / 18.0 * std::f32::consts::TAU; m(k * 1.75 + 0.42 * an.cos(), 0.85 + 0.22 * an.sin()) }).collect(); blob(p, &v, m(k * 1.75, 0.85), |_| fade(hex(0xF7AFC6), a * 0.85)); }
-    let _ = s;
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Tex { Dark, Light, Ears }
+/// As imagens do corpo na placa de vídeo (carregadas uma vez). Com versões reduzidas, para ficarem lisas também na ilha fechada.
+fn texture(ctx: &egui::Context, kind: Tex) -> egui::TextureId {
+    let id = egui::Id::new(("corpo", kind));
+    if let Some(t) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) { return t.id(); }
+    let png: &[u8] = match kind { Tex::Dark => include_bytes!("../assets/corpo-preto.png"), Tex::Light => include_bytes!("../assets/corpo-claro.png"), Tex::Ears => include_bytes!("../assets/corpo-orelhas.png") };
+    let img = image::load_from_memory(png).map(|i| i.to_rgba8()).unwrap_or_default();
+    let ci = egui::ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], &img);
+    let o = egui::TextureOptions { mipmap_mode: Some(egui::TextureFilter::Linear), ..egui::TextureOptions::LINEAR };
+    let t = ctx.load_texture("corpo", ci, o); let tid = t.id();
+    ctx.data_mut(|d| d.insert_temp(id, t));
+    tid
 }
 
 /// Pede quadros enquanto o mascote anima (para não repintar à toa quando ele está parado).
@@ -199,77 +237,15 @@ fn quad(a: Pos2, c: Pos2, b: Pos2, n: usize) -> Vec<Pos2> {
     (0..=n).map(|i| { let t = i as f32 / n as f32; let u = 1.0 - t; pos2(u * u * a.x + 2.0 * u * t * c.x + t * t * b.x, u * u * a.y + 2.0 * u * t * c.y + t * t * b.y) }).collect()
 }
 
-/// Polígono simples (côncavo ou não) preenchido por "ear clipping".
-fn fill_poly(p: &egui::Painter, pts: &[Pos2], col: Color32) {
-    let n = pts.len();
-    if n < 3 { return; }
-    let area: f32 = (0..n).map(|i| { let (a, b) = (pts[i], pts[(i + 1) % n]); a.x * b.y - b.x * a.y }).sum();
-    let mut idx: Vec<usize> = (0..n).collect();
-    if area < 0.0 { idx.reverse(); }
-    let mut mesh = egui::Mesh::default();
-    for q in pts { mesh.colored_vertex(*q, col); }
-    let cross = |a: Pos2, b: Pos2, c: Pos2| (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
-    let inside = |p: Pos2, a: Pos2, b: Pos2, c: Pos2| cross(a, b, p) > 0.0 && cross(b, c, p) > 0.0 && cross(c, a, p) > 0.0;
-    let mut guard = 0;
-    while idx.len() > 3 && guard < 500 {
-        guard += 1;
-        let m = idx.len();
-        let mut cut = false;
-        for i in 0..m {
-            let (ia, ib, ic) = (idx[(i + m - 1) % m], idx[i], idx[(i + 1) % m]);
-            let (a, b, c) = (pts[ia], pts[ib], pts[ic]);
-            if cross(a, b, c) <= 0.0 { continue; }
-            if idx.iter().any(|&j| j != ia && j != ib && j != ic && inside(pts[j], a, b, c)) { continue; }
-            mesh.add_triangle(ia as u32, ib as u32, ic as u32);
-            idx.remove(i);
-            cut = true;
-            break;
-        }
-        if !cut { break; }
-    }
-    if idx.len() == 3 { mesh.add_triangle(idx[0] as u32, idx[1] as u32, idx[2] as u32); }
-    let (_, out) = feather(p, pts);
-    skirt(&mut mesh, pts, &out, &|_| col);
-    p.add(Shape::mesh(mesh));
-}
-
-/// Roupas desenhadas no mesmo quadro 80×64 do original (corpo do tofu em x 14–66, y 16–58).
-fn draw_outfit(p: &egui::Painter, body_tl: Pos2, s: f32, o: Outfit, a: f32) {
-    let u = s / 10.0;
-    let o0 = pos2(body_tl.x - 14.0 * u, body_tl.y - 16.0 * u);
-    let m = |x: f32, y: f32| pos2(o0.x + x * u, o0.y + y * u);
-    let rr = |x: f32, y: f32, w: f32, h: f32, r: f32, c: u32| p.rect_filled(Rect::from_min_size(m(x, y), vec2(w * u, h * u)), CornerRadius::same((r * u) as u8), fade(hex(c), a));
-    let circle = |x: f32, y: f32, r: f32, c: u32| p.circle_filled(m(x, y), r * u, fade(hex(c), a));
-    let dome = |x0: f32, y0: f32, cx: f32, cy: f32, x1: f32, y1: f32, c: u32| { let pts = quad(m(x0, y0), m(cx, cy), m(x1, y1), 16); fill_poly(p, &pts, fade(hex(c), a)); };
-    match o {
-        Outfit::Helmet => { dome(12.0, 22.0, 40.0, -4.0, 68.0, 22.0, 0xF5B82E); rr(8.0, 20.0, 64.0, 6.0, 3.0, 0xE0A11B); rr(37.0, 4.0, 6.0, 16.0, 3.0, 0xE0A11B); }
-        Outfit::Headphones => {
-            let mut pts = quad(m(14.0, 32.0), m(14.0, 6.0), m(40.0, 6.0), 12);
-            pts.extend(quad(m(40.0, 6.0), m(66.0, 6.0), m(66.0, 32.0), 12));
-            p.add(Shape::line(pts, Stroke::new(4.0 * u, fade(hex(0x333333), a))));
-            rr(7.0, 28.0, 11.0, 16.0, 5.0, 0xE8508F); rr(62.0, 28.0, 11.0, 16.0, 5.0, 0xE8508F);
-        }
-        Outfit::Sunglasses => { rr(22.0, 31.0, 16.0, 10.0, 4.0, 0x111111); rr(42.0, 31.0, 16.0, 10.0, 4.0, 0x111111); rr(37.0, 34.0, 6.0, 2.5, 0.0, 0x111111); rr(25.0, 33.0, 5.0, 2.0, 1.0, 0x555555); }
-        Outfit::Santa => {
-            let mut pts = quad(m(16.0, 20.0), m(34.0, -6.0), m(62.0, 12.0), 16); pts.push(m(66.0, 20.0));
-            fill_poly(p, &pts, fade(hex(0xD9363E), a));
-            rr(12.0, 17.0, 58.0, 7.0, 3.5, 0xFFFFFF); circle(64.0, 10.0, 5.0, 0xFFFFFF);
-        }
-        Outfit::Cap => { dome(16.0, 22.0, 40.0, 2.0, 64.0, 22.0, 0x3A6FD8); rr(40.0, 18.0, 34.0, 6.0, 3.0, 0x2B57B0); circle(40.0, 9.0, 2.5, 0x2B57B0); }
-        Outfit::Bow => {
-            fill_poly(p, &[m(40.0, 16.0), m(26.0, 8.0), m(26.0, 24.0)], fade(hex(0xF06AA8), a));
-            fill_poly(p, &[m(40.0, 16.0), m(54.0, 8.0), m(54.0, 24.0)], fade(hex(0xF06AA8), a));
-            circle(40.0, 16.0, 4.0, 0xD84F90);
-        }
-        Outfit::Scarf => {
-            rr(12.0, 48.0, 56.0, 9.0, 4.0, 0x2BA88A); rr(50.0, 50.0, 9.0, 13.0, 3.0, 0x228E74);
-            p.rect_filled(Rect::from_min_size(m(18.0, 50.0), vec2(4.0 * u, 5.0 * u)), CornerRadius::ZERO, fade(Color32::from_white_alpha(153), a));
-            p.rect_filled(Rect::from_min_size(m(28.0, 50.0), vec2(4.0 * u, 5.0 * u)), CornerRadius::ZERO, fade(Color32::from_white_alpha(153), a));
-        }
-        Outfit::Crown => {
-            fill_poly(p, &[m(20.0, 20.0), m(24.0, 6.0), m(32.0, 14.0), m(40.0, 4.0), m(48.0, 14.0), m(56.0, 6.0), m(60.0, 20.0)], fade(hex(0xF2C744), a));
-            rr(20.0, 18.0, 40.0, 5.0, 2.0, 0xD9AE2C); circle(40.0, 12.0, 2.5, 0xE2483D);
-        }
-        Outfit::None => {}
+#[cfg(test)]
+mod t {
+    use super::*;
+    #[test] fn cor_propria() {
+        assert_eq!(Style::from_ids("#7c5cff", "classico").body, Some(0x7C5CFF)); assert_eq!(Style::from_ids("#zz", "x"), Style::from_ids("auto", "classico"));
+        let k = |a: &str, b: &str| known(a, b); let t = |a: &str, b: &str| (a.to_string(), b.to_string());
+        assert_eq!(k("lilas", "brilho"), t("roxo", "classico")); assert_eq!(k("azul", "grande"), t("auto", "grande")); assert_eq!(k("#12ab9F", "redondo"), t("#12ab9F", "redondo")); assert_eq!(k("#zz", ""), t("auto", "classico")); assert_eq!(k("menta", "classico"), t("menta", "classico"));
+        assert_eq!(Style::from_ids("auto", "").ears, Some(0x2F94FF)); assert_eq!(Style::from_ids("roxo", "").ears, Some(0x8A68FF)); assert_eq!(Style::from_ids("preto", "").ears, None); assert_eq!(Style::from_ids("lilas", "quadrado"), Style::from_ids("auto", "classico"));
+        assert!(Style::from_ids("auto", "").dark()); assert!(!Style::from_ids("branco", "").dark()); assert!(Style::from_ids("#201040", "").dark());
+        for (h, t) in [(0.1, 0.2), (0.6, 0.5), (0.8, 0.9)] { let (h2, t2) = to_hue_tone(hue_tone(h, t)); assert!((h - h2).abs() < 0.02 && (t - t2).abs() < 0.02, "{h} {t} → {h2} {t2}"); }
     }
 }
