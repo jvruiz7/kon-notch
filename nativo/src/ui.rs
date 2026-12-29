@@ -935,14 +935,13 @@ impl KonApp {
     }
 
     fn outfit(&self) -> Outfit {
-        use chrono::Datelike;
         if self.settings.outfit != "auto" { return Outfit::from_id(&self.settings.outfit); }
         let all_done = !self.tasks.list.is_empty() && self.tasks.list.iter().all(|t| t.done);
         if self.claude.lock().unwrap().live.status == CStatus::Working { Outfit::Helmet }
         else if self.media.snapshot().playing { Outfit::Headphones }
         else if self.focus.running_until.is_some() { Outfit::Sunglasses }
         else if all_done { Outfit::Crown }
-        else if chrono::Local::now().month() == 12 { Outfit::Santa } else { Outfit::None }
+        else { Outfit::None }
     }
     fn success(&self) -> bool { self.success_at.map_or(false, |t| t.elapsed() < Duration::from_millis(1300)) }
     fn flash_success(&mut self) { self.success_at = Some(Instant::now()); }
